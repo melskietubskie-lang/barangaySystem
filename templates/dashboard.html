@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn" href="{{ url_for('monitoring') }}">&#128249; Open Live Monitoring</a>
+  <a class="btn primary" href="{{ url_for('register') }}">+ Register Resident</a>
+  <form method="post" action="{{ url_for('new_event') }}"
+        onsubmit="return confirm('Start a new evacuation event? All residents will be reset to NOT EVACUATED.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="event_name" value="Evacuation Event {{ event.started_at.strftime('%b %d, %Y %H:%M') if event else '' }}">
+    <button class="btn ghost" type="submit">&#8635; New Event</button>
+  </form>
+{% endblock %}
+
+{% block content %}
+
+<div class="grid cols-4" style="margin-bottom:16px">
+  <div class="card stat">
+    <span class="icon">&#128101;</span>
+    <div class="value">{{ stats.total }}</div>
+    <div class="label">Registered Residents</div>
+  </div>
+  <div class="card stat safe">
+    <span class="icon">&#9989;</span>
+    <div class="value" id="stat-safe">{{ stats.safe }}</div>
+    <div class="label">Marked Safe</div>
+  </div>
+  <div class="card stat pending">
+    <span class="icon">&#9203;</span>
+    <div class="value" id="stat-awaiting">{{ stats.awaiting }}</div>
+    <div class="label">Awaiting Evacuation</div>
+  </div>
+  <div class="card">
+    <div class="label muted">Disaster Event</div>
+    {% if is_superadmin %}
+      <form method="post" action="{{ url_for('update_event_disaster') }}" style="margin-top:8px">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field" style="margin:0">
+          <input type="text" name="disaster_type" maxlength="120" autocomplete="off"
+                 value="{{ event.disaster_type if event and event.disaster_type else '' }}"
+                 placeholder="Typhoon, Flood, Fire...">
+        </div>
+        <button class="btn small primary" type="submit" style="margin-top:8px">Save</button>
+      </form>
+    {% else %}
+      <div style="font-weight:700;margin-top:6px;font-size:20px">
+        {{ event.disaster_type if event and event.disaster_type else 'Not set' }}
+      </div>
+      {% if event and event.disaster_type %}
+        <p class="muted">Ongoing</p>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid cols-4" style="margin-bottom:16px">
+  <div class="card stat info">
+    <span class="icon">&#128274;</span>
+    <div class="value">{{ stats.enrolled }}</div>
+    <div class="label">Face-Registered</div>
+  </div>
+  <div class="card stat safe">
+    <span class="icon">&#128197;</span>
+    <div class="value">{{ stats.today_safe }}</div>
+    <div class="label">Checked In Today</div>
+  </div>
+  <div class="card">
+    <div class="label muted">Evacuation Progress</div>
+    <div class="value" style="font-size:26px;font-weight:700">
+      {% if stats.total %}
+        {{ ((stats.safe / stats.total) * 100) | round(1) }}%
+      {% else %}0%{% endif %}
+    </div>
+    <div class="progress">
+      <span style="width: {{ (stats.safe / stats.total * 100) if stats.total else 0 }}%"></span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="label muted">Active Event</div>
+    <div style="font-weight:600;margin-top:4px">
+      {{ event.event_name if event else 'No active event' }}
+    </div>
+    {% if event %}
+      <p class="muted">Started {{ event.started_at.strftime('%b %d, %Y %I:%M %p') }}</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0">Live Check-in Feed</h2>
+      <span class="status-line"><span class="dot pulse"></span> auto-refreshing</span>
+    </div>
+    <div class="feed-list" id="live-feed">
+      {% if recent %}
+        {% for row in recent %}
+          <div class="feed-item">
+            <div>
+              <div class="who">{{ row.fullname }}</div>
+              <div class="when">
+                {{ row.checkin_time.strftime('%b %d, %Y %I:%M:%S %p') }}
+                &middot; {{ row.method }}
+                {% if row.confidence is not none %}
+                  &middot; dist {{ '%.3f' % row.confidence }}
+                {% endif %}
+              </div>
+            </div>
+            <span class="badge {{ 'face' if row.method == 'FACE' else 'manual' }}">
+              {{ 'FACE' if row.method == 'FACE' else 'MANUAL' }}
+            </span>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty">No check-ins recorded yet.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0">Family Progress</h2>
+      <a class="btn small ghost" href="{{ url_for('reports') }}">Full report</a>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Family</th><th>Members</th><th>Safe</th><th>Progress</th></tr>
+        </thead>
+        <tbody>
+          {% for fam in families %}
+            <tr>
+              <td>{{ fam.family_name or 'Unassigned' }}</td>
+              <td>{{ fam.members }}</td>
+              <td>
+                <span class="badge {{ 'safe' if fam.safe_members == fam.members and fam.members else 'pending' }}">
+                  {{ fam.safe_members or 0 }}
+                </span>
+              </td>
+              <td style="width:130px">
+                <div class="progress">
+                  <span style="width: {{ (fam.safe_members / fam.members * 100) if fam.members else 0 }}%"></span>
+                </div>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="empty">No residents yet. Register residents to build the list.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head">
+    <h2 style="margin:0">Still Waiting (not marked safe)</h2>
+    <a class="btn small ghost" href="{{ url_for('residents', status='NOT EVACUATED') }}">View all</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Name</th><th>Family</th><th>Face Photos</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for person in pending %}
+          <tr>
+            <td>{{ person.resident_id }}</td>
+            <td>{{ person.fullname }}</td>
+            <td>{{ person.family_name or '-' }}</td>
+            <td>
+              {% if person.photo_count >= 3 %}
+                <span class="badge safe">{{ person.photo_count }} enrolled</span>
+              {% else %}
+                <span class="badge pending">not enrolled</span>
+              {% endif %}
+            </td>
+            <td><span class="badge pending">{{ person.status }}</span></td>
+            <td class="actions">
+              <form method="post" action="{{ url_for('update_resident_status', resident_pk=person.id) }}"
+                    style="display:inline">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="action" value="safe">
+                <button class="btn small success" type="submit">Mark Safe</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="empty">Everyone is accounted for.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Refresh the counters and the live feed without reloading the page.
+  async function refreshDashboard() {
+    try {
+      const response = await fetch("{{ url_for('api_events') }}");
+      const data = await response.json();
+      const safe = document.getElementById('stat-safe');
+      const awaiting = document.getElementById('stat-awaiting');
+      if (safe) safe.textContent = data.stats.safe;
+      if (awaiting) awaiting.textContent = data.stats.total - data.stats.safe;
+    } catch (err) { /* offline is fine */ }
+  }
+  setInterval(refreshDashboard, 4000);
+</script>
+{% endblock %}

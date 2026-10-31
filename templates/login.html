@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set hide_nav = true %}
+{% block content %}
+<div class="login-wrap" style="padding:0">
+  <div class="login-card">
+    <div class="brand">
+      <span class="brand-mark">&#127968;</span>
+      <div>
+        <strong>Barangay Monitoring System</strong>
+        <small>Multi-Barangay Evacuation Monitoring</small>
+      </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flashes">
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    {% set next_suffix = ('&next=' ~ (next_url|urlencode)) if next_url else '' %}
+    <div style="display:flex; gap:8px; margin-bottom:16px">
+      <a class="btn small {{ 'primary' if login_mode != 'superadmin' else 'ghost' }}"
+         style="flex:1; justify-content:center"
+         href="{{ url_for('login', mode='admin') }}{{ next_suffix }}">
+        Barangay Admin
+      </a>
+      <a class="btn small {{ 'primary' if login_mode == 'superadmin' else 'ghost' }}"
+         style="flex:1; justify-content:center"
+         href="{{ url_for('login', mode='superadmin') }}{{ next_suffix }}">
+        Superadmin
+      </a>
+    </div>
+
+    <h2 style="margin:0 0 6px; font-size:18px">
+      {{ 'Superadmin sign in' if login_mode == 'superadmin' else 'Barangay admin sign in' }}
+    </h2>
+    <p class="login-hint" style="text-align:left; margin:0 0 16px">
+      {% if login_mode == 'superadmin' %}
+        Global access to barangays and administrator accounts.
+      {% else %}
+        Manage the residents, monitoring, and records of your barangay.
+      {% endif %}
+    </p>
+
+    <form method="post" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="mode" value="{{ login_mode }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      <div class="field">
+        <label for="username">Username</label>
+        <input type="text" id="username" name="username" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" required>
+      </div>
+      <button class="btn primary" type="submit" style="width:100%; justify-content:center">
+        Sign in
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}

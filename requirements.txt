@@ -1,0 +1,22 @@
+# Barangay Evacuation Monitoring System - Python dependencies
+#
+# Install with:   .venv\Scripts\pip install -r requirements.txt
+#
+# The face pipeline uses OpenCV's YuNet detector and SFace descriptor (ONNX).
+# The model files are downloaded once with:  python download_models.py
+#
+# Versions are pinned so the deployment can be reproduced.
+
+blinker==1.9.0
+click==8.5.0
+Flask==3.1.3
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+mysql-connector-python==26.7.0
+numpy==2.2.6
+opencv-contrib-python==4.11.0.86
+pillow==12.3.0
+scipy==1.15.3
+waitress==3.0.2
+Werkzeug==3.1.9

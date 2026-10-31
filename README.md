@@ -1,0 +1,465 @@
+# Barangay Evacuation Monitoring System (v2)
+
+A web application that watches a webcam with OpenCV, recognises the residents of
+the barangay through their face (OpenCV **YuNet + SFace**) and marks them
+**SAFE** automatically in a MySQL/MariaDB database. Everything a barangay
+official needs during an evacuation drill - a live camera view, the list of
+people who are still missing, the check-in log and a printable report - is in
+one place.
+
+* **Camera / detection** &nbsp;&nbsp;OpenCV YuNet (ONNX, CPU)
+* **Face recognition** &nbsp;&nbsp;OpenCV SFace (128-d face vectors, ONNX)
+* **Database** &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;MySQL / MariaDB in XAMPP (`barangay_evacuation`)
+* **Web interface** &nbsp;&nbsp;Flask 3 + Waitress (server rendered HTML + a live MJPEG stream)
+* **Multi-barangay** &nbsp;&nbsp;&nbsp;separate barangay accounts and tenant-isolated residents/data
+* **Superadmin** &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;web management of barangays and administrator accounts
+
+> This is the **v2** application. It lives in its own folder and uses its own
+> database, so the older project (`project computer vision`) is not touched in
+> any way.
+
+---
+
+## 1. Requirements
+
+| Requirement | Version / notes |
+|---|---|
+| XAMPP | with **MySQL / MariaDB** running (`mysql.exe` in `C:\xampp\mysql\bin`) |
+| Python | 3.10 (the included `.venv` is already prepared) |
+| Webcam | any USB / built-in camera (index 0 by default) |
+| Browser | Chrome, Edge or Firefox (camera capture uses `getUserMedia`) |
+| Face models | two ONNX files (~37 MB) in `models/`, downloaded once (`python download_models.py`) |
+
+An internet connection is only needed once, to download the face models.
+
+---
+
+## 2. First time setup
+
+### 2.1 Start XAMPP
+
+The launchers start **MySQL / MariaDB** automatically if it is not already
+running. You can also start it from the **XAMPP Control Panel**. Apache is only
+needed if you want to use phpMyAdmin. MariaDB listens on `127.0.0.1:3306` only.
+
+The application reads its database credentials from the local `.env` file.
+This installation uses the dedicated MySQL account `barangay_app`, not `root`.
+Keep `.env` private and never run the deployed application as MySQL `root` with
+an empty password. Section 2.7 shows how to create a dedicated account for a
+fresh installation.
+
+### 2.2 Create the database
+
+Double click **`run.bat`**. It prepares the database, checks the face models and
+starts the production server. The equivalent manual commands are:
+
+```bat
+.venv\Scripts\python.exe setup_db.py
+.venv\Scripts\python.exe serve.py
+```
+
+`run.bat` stops with a clear message when the virtual environment, MySQL or
+the face models are missing; it never starts a half-configured server.
+
+`setup_db.py`
+
+* creates the database `barangay_evacuation` (if it does not exist),
+* creates the seven tables (`users`, `barangays`, `residents`,
+  `face_encodings`, `evacuation_events`, `evacuation_records`, `system_logs`),
+* keeps existing data and upgrades older tables in place (for example the
+  resident foreign key of `evacuation_records`, nullable superadmin accounts,
+  the `is_active` account flag and the event `disaster_type`),
+* creates the first barangay administrator and global superadmin with
+  **random generated passwords** unless you supply passwords explicitly.
+
+> The generated first-login passwords are written to
+> `FIRST_LOGIN_CREDENTIALS.txt`. Sign in, change both passwords, then delete
+> that file. Barangay admins cannot change their own password; the superadmin
+> resets passwords from **Barangays & Accounts -> Edit Account**.
+
+To choose the first passwords yourself, set them before running setup:
+
+```bat
+set ADMIN_PASSWORD=use-a-strong-password-here
+set SUPERADMIN_USERNAME=owner
+set SUPERADMIN_PASSWORD=use-another-strong-password-here
+.venv\Scripts\python.exe setup_db.py
+```
+
+These values are only used when the first accounts are created. They do not
+overwrite existing account passwords.
+
+### 2.3 Download the face models (once)
+
+```bat
+.venv\Scripts\python.exe download_models.py
+```
+
+This puts `face_detection_yunet_2023mar.onnx` and
+`face_recognition_sface_2021dec.onnx` into `models/` and verifies that OpenCV
+can load them. Both come from the official OpenCV Zoo. The application refuses
+to start the camera if they are missing and shows a clear message.
+
+### 2.4 Start the application
+
+```bat
+run.bat
+```
+
+or, if the database and models are already prepared:
+
+```bat
+.venv\Scripts\python.exe serve.py
+```
+
+`serve.py` runs the application through **Waitress**, the production WSGI
+server, and writes rotating logs to `logs/app.log`. `python app.py` remains
+available for development, but it uses Flask's development server and should
+not be used for deployment.
+
+Then open <http://127.0.0.1:5001>.
+
+* **Barangay Admin** tab: one barangay's residents, camera, records and reports.
+* **Superadmin** tab: all barangays and administrator accounts.
+
+The generated first-login passwords are in `FIRST_LOGIN_CREDENTIALS.txt`.
+The selected tab only changes the form; the role stored in the database always
+decides what the account can access.
+
+| | |
+|---|---|
+| Application | <http://127.0.0.1:5001> |
+| phpMyAdmin | <http://localhost/phpmyadmin> |
+| Database | `barangay_evacuation` |
+| Application log | `logs/app.log` |
+
+### 2.5 Backups
+
+Run **`backup.bat`** or:
+
+```bat
+.venv\Scripts\python.exe backup.py
+```
+
+Each run creates `backups/<timestamp>/` containing:
+
+* `database.sql` - a consistent dump of the `barangay_evacuation` database,
+* `uploads/` - resident enrolment photos and any other local uploads,
+* `manifest.json` - backup metadata.
+
+The newest **14** backups are kept by default. Set `BACKUP_KEEP` to change that.
+
+The production server also checks the backup age at startup and once per hour.
+If the newest backup is older than **24 hours**, it creates a new one
+automatically and writes the result to `logs/backup.log`. Change the interval
+with `BACKUP_MAX_AGE_HOURS`. You can run the same check manually with
+**`backup_if_due.bat`**.
+
+Copy the newest backup to another drive or off-site storage. Test a restore
+before relying on it.
+
+### 2.6 Start automatically at sign-in
+
+**`install_autostart.bat`** puts a shortcut to **`start_hidden.vbs`** in the
+current user's Windows Startup folder. The VBS wrapper runs
+**`start_background.bat`** with no visible console window, and startup output
+goes to `logs/startup.log`. On sign-in it also starts MySQL if needed and
+prepares the database. Remove the shortcut with **`remove_autostart.bat`**. No
+administrator rights are required.
+
+If XAMPP is installed somewhere other than `C:\xampp`, set `MYSQL_HOME` before
+starting the app (for example `set MYSQL_HOME=D:\xampp\mysql`).
+
+The application must run inside the signed-in Windows user session because it
+needs access to the local camera.
+
+### 2.7 Deployment security
+
+* **MySQL is bound to `127.0.0.1`.** It is not reachable from other computers.
+  Keep it that way unless you fully understand the firewall implications.
+
+* XAMPP's `root`/phpMyAdmin account is separate from the app. If several people
+  use this Windows account, set a strong `root` password in phpMyAdmin and
+  update `C:\xampp\phpMyAdmin\config.inc.php` to match.
+
+* **Do not use MySQL `root` for the application.** Create a dedicated account
+  and grant it access only to this database. For a fresh installation, run this
+  once in phpMyAdmin or `mysql.exe`, using your own strong password:
+
+  ```sql
+  CREATE USER 'barangay_app'@'localhost' IDENTIFIED BY 'replace-with-a-strong-password';
+  CREATE USER 'barangay_app'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-strong-password';
+  GRANT ALL PRIVILEGES ON `barangay_evacuation`.* TO 'barangay_app'@'localhost';
+  GRANT ALL PRIVILEGES ON `barangay_evacuation`.* TO 'barangay_app'@'127.0.0.1';
+  FLUSH PRIVILEGES;
+  ```
+
+  Then put the same credentials in `.env`:
+
+  ```ini
+  DB_HOST=127.0.0.1
+  DB_PORT=3306
+  DB_USER=barangay_app
+  DB_PASS=replace-with-a-strong-password
+  DB_NAME=barangay_evacuation
+  ```
+
+* Keep `.env` private. It is already excluded by `.gitignore` if the project is
+  ever placed under Git. Restrict it to the Windows account that runs the app.
+
+* The server binds to `127.0.0.1` by default. Keep it that way unless you have
+  added a reverse proxy, HTTPS and firewall rules.
+
+* Set `SESSION_COOKIE_SECURE=1` in `.env` **only** when the app is served over
+  HTTPS. Leaving it `0` is correct for localhost HTTP.
+
+* Failed logins are throttled to **5 attempts per 5 minutes per username/IP**
+  and then locked for **5 minutes**. These values can be changed with
+  `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS` and `LOGIN_LOCKOUT_SECONDS`.
+
+* Responses send `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: SAMEORIGIN` and a camera-only `Permissions-Policy`.
+
+* Dependencies in `requirements.txt` are pinned. Reinstall with:
+
+  ```bat
+  .venv\Scripts\python.exe -m pip install -r requirements.txt
+  ```
+
+---
+
+## 3. How the system is used
+
+### 3.1 Register a resident
+
+1. **Register Resident** in the sidebar -> fill in the personal data ->
+   *Save & Capture Photos*.
+2. The capture page opens the webcam. Take **3 to 10 photos** (5 or more is
+   best) of the resident's face - face the camera, good light, slightly
+   different angles. A photo that contains no face is rejected and can be
+   retaken. Instead of the webcam you can **Upload Photos**: select several
+   files at once and they are processed one by one, up to the limit of 10.
+3. Every photo is turned into a 128-d SFace vector and stored in
+   `face_encodings`. The resident is then part of the recognition registry.
+   *Finish Enrolment* only becomes available once at least 3 usable photos
+   are stored.
+4. To correct a resident's name, age, contact details, address, family or
+   notes, press **Edit** in the Residents list. The resident ID and face
+   photos stay unchanged, and old check-in records keep the name that was
+   recorded at that time.
+
+### 3.2 Live monitoring
+
+The camera starts **closed**. Click **Open Camera** on the monitoring page
+when you are ready to monitor; **Close Camera** stops the recognition thread
+and releases the webcam. The feed is MJPEG. Green box = known resident, red
+box = unknown face. As soon as a registered resident is recognised in several
+frames in a row (within a short window, see *Consecutive frames* in the
+Settings page) the system
+
+* writes a row into `evacuation_records` (`method = FACE`),
+* sets `residents.status = 'SAFE'` and `last_seen_at`,
+* updates the counters on the dashboard and the event totals,
+* shows a toast + beep in the browser.
+
+The same resident is not logged again for 60 seconds (cooldown).
+
+### 3.3 Manual check-in
+
+If somebody cannot be recognised (mask, glasses, different lighting), use the
+**Manual Check-in** panel on the monitoring page: search for the name and press
+*Mark Safe* - the record is stored with `method = MANUAL`.
+
+### 3.4 Reports
+
+* **Evacuation Records** - every check-in, filterable by event, method or name,
+  with a CSV export (`Export CSV`). Superadmins can delete one record, or delete
+  an event together with every record that belongs to it. These deletions are
+  permanent, so make a backup before cleaning up history.
+* **Reports** - progress per family / household, the list of people who are
+  not safe yet, check-in methods and a daily overview; printable
+  (`Print Report`).
+* **Dashboard** - live counters, the current disaster event, the active event,
+  per household progress and the feed of the latest check-ins.
+
+### 3.5 Starting a new drill
+
+The **New Event** button on the dashboard closes the running event, opens a new
+one and resets every resident back to `NOT EVACUATED`, so the next drill starts
+with a clean sheet while the old records are kept. It also clears the live
+**Recent Detections** feed on the monitoring page, so old check-ins do not carry
+over into the new event.
+
+The **Disaster Event** card is controlled by the superadmin. After opening a
+barangay workspace, the superadmin can type the ongoing disaster (for example
+Typhoon, Flood or Fire) and save it. Barangay admins see the disaster event
+read-only on their dashboard.
+
+### 3.6 Superadmin: barangays and accounts
+
+Sign in through the **Superadmin** tab. The **Barangays & Accounts** page is
+the control panel for the whole installation:
+
+* create a barangay and set its evacuation center and camera index,
+* open **Manage** on a barangay to change its details,
+* create one or more admin accounts for that barangay,
+* **edit** an account's username, full name, password and assigned barangay,
+* enable or disable accounts (a disabled account can no longer sign in),
+* create additional superadmin accounts.
+
+A superadmin can also work inside any barangay. Press **Open Workspace** on a
+barangay row (or on its Manage page). The same dashboard, residents, face
+enrollment, camera, records, reports and settings pages then open for that
+barangay. The banner at the top shows the barangay currently in use and has
+**Switch** and **Exit Workspace** controls.
+
+This gives the superadmin the same day-to-day tools as the barangay admin,
+without changing the separate data of the other barangays.
+
+Moving a barangay admin to another barangay changes which residents, records,
+events and camera that account can access. The residents and history themselves
+stay in their original barangay; the account is not a way to move tenant data.
+The change also applies immediately to an admin who is already signed in.
+
+Each barangay admin only sees the residents, events, records and camera of the
+barangay linked to their account. Creating a second barangay and a separate
+admin account therefore gives you two completely separate tenant views in the
+same installation. At least one active superadmin is always kept.
+
+---
+
+## 4. Settings (Settings page)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Barangay name / evacuation center | *Barangay Monitoring System* / *Barangay Evacuation Center* | shown in the header and on the reports |
+| Camera index | `0` | `0` = the normal webcam, `1` = the second one. Takes effect the next time the camera is opened |
+| Mirror camera image | on | selfie view - the picture is flipped horizontally |
+| Face distance | `0.45` | cosine distance between SFace vectors. Lower = stricter, higher = more tolerant. Typical range 0.35 - 0.55 |
+| Consecutive frames | `3` | how many frames in a row must match before a resident is marked safe (at least 0.5 s) |
+
+The values are stored in `settings.json` and are read live by the camera
+service.
+
+Passwords are not changed from the Settings page. Only a superadmin can reset
+an account password, using **Barangays & Accounts -> Edit Account**.
+
+---
+
+## 5. How the recognition works
+
+```
+camera frame (640x480, JPEG streamed at the camera's own frame rate)
+      |
+      |-- OpenCV YuNet detector          ~50-100 ms on a CPU, every frame
+      |
+      |-- SFace descriptor               128-d vector, normalised; reused while
+      |                                 the person stands still
+      |
+      |-- compare with every enrolled vector of every resident
+      |     (numpy dot product, in memory - no database round trip)
+      |
+      `-- match found in N frames in a row (and at least 0.5 s)
+            -> INSERT evacuation_records + status SAFE
+```
+
+| Table | Content |
+|---|---|
+| `residents` | the registered people, their status and last sighting |
+| `barangays` | the barangay / evacuation center and its camera index |
+| `face_encodings` | one row per photo: the 128-d vector (512 bytes) |
+| `evacuation_events` | one row per drill / event |
+| `evacuation_records` | the check-in log (face or manual); history is kept when a resident is deleted |
+| `system_logs` | audit trail |
+| `users` | login accounts: `ADMIN` belongs to one barangay, `SUPERADMIN` manages the installation |
+
+---
+
+## 6. Troubleshooting
+
+**"No camera found"** - the camera index is wrong, or another program (Zoom,
+Teams, the old v1 project) is holding the device. Open
+`http://127.0.0.1:5001/settings` and try `0` or `1`, then close and reopen the
+camera. Close the other program and restart the application if the message
+stays.
+
+**"No face could be detected in that photo"** - the face was too small, too
+dark or covered. Take the photo closer to the camera with light in front of
+the person.
+
+**A resident is not recognised** - add more photos (5 or more, different
+angles) or raise the face tolerance in the Settings page.
+
+**Port 5001 is already in use** - close the other instance or start the app
+with another port:
+
+```bat
+set PORT=5002 && .venv\Scripts\python.exe serve.py
+```
+
+**"Face model file(s) missing"** - run `python download_models.py` once. The
+two ONNX files live in `models/` and are not bundled with the project:
+
+```bat
+.venv\Scripts\python.exe download_models.py
+```
+
+---
+
+## 7. Project layout
+
+```
+project computer vision 2/
+|-- app.py               Flask application (all routes)
+|-- serve.py             production entry point (Waitress + rotating logs)
+|-- camera_service.py    background thread: camera -> detection -> match -> log
+|-- face_engine.py       YuNet detection, SFace encoding, resident registry
+|-- db.py                MySQL connection pool + helpers
+|-- config.py            all settings (DB, camera, thresholds, .env loader)
+|-- backup.py            database + uploads backup script
+|-- download_models.py   fetches + verifies the two ONNX face models
+|-- models/              YuNet + SFace ONNX models (downloaded once)
+|-- schema.sql           complete database schema
+|-- setup_db.py          creates the database + tables + admin/superadmin accounts
+|-- requirements.txt     pinned Python dependencies
+|-- run.bat              setup + production server (Waitress)
+|-- start_mysql.bat      starts XAMPP MySQL if it is not already running
+|-- start_background.bat starts MySQL + the server
+|-- start_hidden.vbs     runs start_background.bat with no console window
+|-- install_autostart.bat / remove_autostart.bat
+|                        Startup-folder shortcut for automatic startup
+|-- backup.bat           runs backup.py
+|-- backup_if_due.bat    creates a backup only when the newest is over 24h old
+|-- .env                 local database credentials (keep private)
+|-- FIRST_LOGIN_CREDENTIALS.txt
+|                        generated first-login passwords (delete after use)
+|-- backups/             database + uploads backups (keep private)
+|-- logs/                rotating application logs
+|-- templates/           Jinja templates (login, dashboard, register, ...)
+|-- static/
+|   |-- css/style.css
+|   `-- js/capture.js, monitoring.js
+|-- uploads/
+|   |-- residents/       the enrolment photos
+|   `-- snapshots/       kept empty; check-in photo capture is disabled
+|-- settings.json        settings changed in the web interface
+```
+
+---
+
+## 8. Notes
+
+* The face vectors are biometric data of real people - keep the database and
+  the `uploads` folder on the barangay computer only, and delete the photos of
+  residents who moved away (Residents -> *Delete*).
+* The recognition runs on the CPU with OpenCV's small ONNX models. Detection
+  takes tens of milliseconds and a descriptor is computed in a few
+  milliseconds, so the live view runs at 15-30 fps depending on the camera.
+  On a very slow PC, lower `DETECT_MAX_WIDTH` (e.g. `480`) in `config.py` to
+  make detection roughly twice as fast.
+* The MJPEG stream sends each processed frame exactly once. The old build
+  re-sent the same frame in a tight loop, which flooded the browser and
+  starved the camera thread.
+* The old project in `project computer vision` keeps running on port 5000 and
+  uses its own database (`evacuation_db`) - both systems can be used side by
+  side.

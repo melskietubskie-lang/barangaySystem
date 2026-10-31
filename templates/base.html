@@ -1,0 +1,161 @@
+{% set is_superadmin = current_user and (current_user.role or '').upper() == 'SUPERADMIN' %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ title or 'Evacuation System' }} &middot; {{ 'System Administration' if is_superadmin else settings.barangay_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#127968;</text></svg>">
+</head>
+<body>
+<div class="layout">
+
+  {% if not hide_nav %}
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">&#127968;</span>
+      <div>
+        {% if is_superadmin %}
+          <strong>System Administration</strong>
+          <small>
+            {% if workspace_barangay %}
+              Viewing {{ workspace_barangay.name }}
+            {% else %}
+              Multi-Barangay Control
+            {% endif %}
+          </small>
+        {% else %}
+          <strong>{{ barangay.name if barangay and barangay.name else settings.barangay_name }}</strong>
+          <small>Evacuation Monitoring</small>
+        {% endif %}
+      </div>
+    </div>
+
+    <nav class="nav">
+      {% if is_superadmin %}
+        <a href="{{ url_for('superadmin_dashboard') }}" class="{{ 'active' if nav_active.startswith('superadmin') }}">
+          <span>&#127970;</span> Barangays &amp; Accounts
+        </a>
+      {% endif %}
+      {% if not is_superadmin or workspace_barangay %}
+        <a href="{{ url_for('dashboard') }}" class="{{ 'active' if nav_active == 'dashboard' }}">
+          <span>&#128202;</span> Dashboard
+        </a>
+        <a href="{{ url_for('monitoring') }}" class="{{ 'active' if nav_active == 'monitoring' }}">
+          <span>&#128249;</span> Live Monitoring
+        </a>
+        <a href="{{ url_for('register') }}" class="{{ 'active' if nav_active == 'register' }}">
+          <span>&#128100;</span> Register Resident
+        </a>
+        <a href="{{ url_for('residents') }}" class="{{ 'active' if nav_active in ['residents', 'enroll_resident'] }}">
+          <span>&#128101;</span> Residents
+        </a>
+        <a href="{{ url_for('records') }}" class="{{ 'active' if nav_active == 'records' }}">
+          <span>&#128203;</span> Evacuation Records
+        </a>
+        <a href="{{ url_for('reports') }}" class="{{ 'active' if nav_active == 'reports' }}">
+          <span>&#128200;</span> Reports
+        </a>
+        <a href="{{ url_for('settings_page') }}" class="{{ 'active' if nav_active == 'settings_page' }}">
+          <span>&#9881;</span> Settings
+        </a>
+      {% endif %}
+    </nav>
+
+    <div class="sidebar-footer">
+      {% if active_event %}
+        <div class="event-chip">
+          <span class="dot pulse"></span>
+          <div>
+            <strong>Active Event</strong>
+            <small>{{ active_event.event_name }}</small>
+          </div>
+        </div>
+      {% endif %}
+      <div class="user-chip">
+        <div>
+          <strong>{{ current_user.fullname if current_user else 'Guest' }}</strong>
+          <small>{{ current_user.role if current_user else '' }}</small>
+        </div>
+        {% if current_user %}
+          <a class="btn small" href="{{ url_for('logout') }}" title="Sign out">
+            Sign Out
+          </a>
+        {% endif %}
+      </div>
+    </div>
+  </aside>
+  {% endif %}
+
+  <main class="main{% if hide_nav %} bare{% endif %}">
+    {% if not hide_nav %}
+    <header class="topbar">
+      <div>
+        <h1>{{ title or 'Dashboard' }}</h1>
+        <p class="muted">
+          {% if is_superadmin %}
+            {% if workspace_barangay %}
+              Managing {{ workspace_barangay.name }} as superadmin
+            {% else %}
+              Manage barangays, camera assignments, and administrator accounts
+            {% endif %}
+          {% else %}
+            {{ barangay.evacuation_center if barangay and barangay.evacuation_center else settings.evacuation_center }}
+          {% endif %}
+        </p>
+      </div>
+      <div class="topbar-actions">
+        {% block topbar_actions %}{% endblock %}
+        {% if current_user %}
+          <a class="btn" href="{{ url_for('logout') }}" title="Sign out">
+            <span aria-hidden="true">&#9099;</span> Sign Out
+          </a>
+        {% endif %}
+      </div>
+    </header>
+
+    {% if is_superadmin and workspace_barangay %}
+      <div class="workspace-banner">
+        <div class="workspace-context">
+          <span class="badge manual">Superadmin Workspace</span>
+          <span>Viewing <strong>{{ workspace_barangay.name }}</strong></span>
+        </div>
+        <div class="workspace-actions">
+          <form method="post" action="{{ url_for('superadmin_open_workspace') }}" class="workspace-switch">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <select name="barangay_id" aria-label="Switch barangay">
+              {% for brgy in superadmin_barangays %}
+                <option value="{{ brgy.id }}" {{ 'selected' if brgy.id|string == workspace_barangay.id|string }}>
+                  {{ brgy.name }}
+                </option>
+              {% endfor %}
+            </select>
+            <button class="btn small" type="submit">Switch</button>
+          </form>
+          <form method="post" action="{{ url_for('superadmin_exit_workspace') }}" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn small" type="submit">Exit Workspace</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flashes">
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% endif %}
+
+    {% block content %}{% endblock %}
+  </main>
+</div>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

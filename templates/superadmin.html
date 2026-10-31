@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid cols-4">
+  <div class="card stat info">
+    <div class="label">Barangays</div>
+    <div class="value">{{ stats.barangays }}</div>
+    <div class="icon">&#127970;</div>
+  </div>
+  <div class="card stat">
+    <div class="label">Residents</div>
+    <div class="value">{{ stats.residents }}</div>
+    <div class="icon">&#128101;</div>
+  </div>
+  <div class="card stat safe">
+    <div class="label">Barangay Admins</div>
+    <div class="value">{{ stats.admins }}</div>
+    <div class="icon">&#128100;</div>
+  </div>
+  <div class="card stat missing">
+    <div class="label">Superadmins</div>
+    <div class="value">{{ stats.superadmins }}</div>
+    <div class="icon">&#9881;</div>
+  </div>
+</div>
+
+<div class="grid cols-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Barangays</h2>
+      <span class="badge neutral">{{ stats.barangays }} total</span>
+    </div>
+
+    {% if barangays %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Barangay</th>
+              <th>Evacuation Center</th>
+              <th>Camera</th>
+              <th>Residents</th>
+              <th>Accounts</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for brgy in barangays %}
+              <tr>
+                <td><strong>{{ brgy.name }}</strong></td>
+                <td>{{ brgy.evacuation_center or '—' }}</td>
+                <td><span class="badge neutral">#{{ brgy.camera_index if brgy.camera_index is not none else 0 }}</span></td>
+                <td>{{ brgy.resident_count }}</td>
+                <td>{{ brgy.account_count }}</td>
+                <td class="actions">
+                  <form method="post" action="{{ url_for('superadmin_open_workspace') }}" style="display:inline; margin:0">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="barangay_id" value="{{ brgy.id }}">
+                    <button class="btn small primary" type="submit">Open Workspace</button>
+                  </form>
+                  <a class="btn small" href="{{ url_for('superadmin_edit_barangay', barangay_pk=brgy.id) }}">Manage</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">No barangays yet. Create the first one on the right.</div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Add Barangay</h2>
+    </div>
+    <form method="post" action="{{ url_for('superadmin_create_barangay') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="brgy-name">Barangay name</label>
+        <input type="text" id="brgy-name" name="name" placeholder="e.g. Barangay San Jose" required>
+      </div>
+      <div class="field">
+        <label for="brgy-center">Evacuation center</label>
+        <input type="text" id="brgy-center" name="evacuation_center" placeholder="e.g. San Jose Covered Court">
+      </div>
+      <div class="field">
+        <label for="brgy-camera">Camera index</label>
+        <input type="number" id="brgy-camera" name="camera_index" value="0" min="0" max="32">
+      </div>
+      <button class="btn primary" type="submit">Create Barangay</button>
+    </form>
+    <p class="login-hint" style="text-align:left; margin-top:14px">
+      After creating a barangay, open <strong>Manage</strong> to add its admin account.
+    </p>
+  </div>
+</div>
+
+<div class="grid cols-2" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Superadmin Accounts</h2>
+      <span class="badge manual">Global access</span>
+    </div>
+
+    {% if superadmins %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for account in superadmins %}
+              <tr>
+                <td>
+                  <strong>{{ account.username }}</strong><br>
+                  <small class="muted">{{ account.fullname }}</small>
+                </td>
+                <td>
+                  {% if account.is_active %}
+                    <span class="badge safe">Active</span>
+                  {% else %}
+                    <span class="badge missing">Disabled</span>
+                  {% endif %}
+                </td>
+                <td>{{ account.created_at.strftime('%Y-%m-%d') if account.created_at else '—' }}</td>
+                <td class="actions">
+                  <a class="btn small" href="{{ url_for('superadmin_edit_user', user_pk=account.id) }}">Edit</a>
+                  {% if account.id != current_user.id %}
+                    <form method="post" action="{{ url_for('superadmin_toggle_user', user_pk=account.id) }}" style="display:inline; margin:0">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button class="btn small {{ 'danger' if account.is_active else 'success' }}" type="submit">
+                        {{ 'Disable' if account.is_active else 'Enable' }}
+                      </button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty">No superadmin accounts.</div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Add Superadmin</h2>
+    </div>
+    <form method="post" action="{{ url_for('superadmin_create_superadmin') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="sa-username">Username</label>
+        <input type="text" id="sa-username" name="username" required>
+      </div>
+      <div class="field">
+        <label for="sa-fullname">Full name</label>
+        <input type="text" id="sa-fullname" name="fullname" placeholder="System Superadmin">
+      </div>
+      <div class="field">
+        <label for="sa-password">Password</label>
+        <input type="password" id="sa-password" name="password" required>
+      </div>
+      <button class="btn primary" type="submit">Create Superadmin</button>
+    </form>
+    <p class="login-hint" style="text-align:left; margin-top:14px">
+      Superadmins can manage every barangay and administrator account. Keep this list small.
+    </p>
+  </div>
+</div>
+{% endblock %}

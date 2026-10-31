@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn ghost" href="{{ url_for('residents') }}">&larr; Back to Residents</a>
+{% endblock %}
+
+{% block content %}
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Edit Resident Information</h2>
+    <p class="muted" style="margin-bottom:14px">
+      The resident ID stays the same. Status and face photos are managed
+      separately from this page.
+    </p>
+
+    <form method="post" action="{{ url_for('edit_resident', resident_pk=resident.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="field">
+        <label for="fullname">Full Name *</label>
+        <input type="text" id="fullname" name="fullname" required
+               value="{{ form.get('fullname') or '' }}" placeholder="Juan Dela Cruz">
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="age">Age</label>
+          <input type="number" id="age" name="age" min="0" max="120"
+                 value="{{ form.get('age') if form.get('age') is not none else '' }}">
+        </div>
+        <div class="field">
+          <label for="gender">Gender</label>
+          <select id="gender" name="gender">
+            <option value="">Select...</option>
+            <option value="Male" {{ 'selected' if form.get('gender') == 'Male' }}>Male</option>
+            <option value="Female" {{ 'selected' if form.get('gender') == 'Female' }}>Female</option>
+            <option value="Other" {{ 'selected' if form.get('gender') == 'Other' }}>Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="contact">Contact Number</label>
+          <input type="text" id="contact" name="contact"
+                 value="{{ form.get('contact') or '' }}" placeholder="09xx xxx xxxx">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="address">Address / Purok</label>
+        <input type="text" id="address" name="address"
+               value="{{ form.get('address') or '' }}" placeholder="Purok 3, Block 12">
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="family_name">Family Name *</label>
+          <input list="family_list" type="text" id="family_name" name="family_name"
+                 value="{{ form.get('family_name') or '' }}" placeholder="Dela Cruz" required>
+          <datalist id="family_list">
+            {% for f in families %}
+              <option value="{{ f.family_name }}">
+            {% endfor %}
+          </datalist>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="notes">Notes (optional)</label>
+        <input type="text" id="notes" name="notes"
+               value="{{ form.get('notes') or '' }}" placeholder="PWD, needs assistance, ...">
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn primary" type="submit">Save Changes</button>
+        <a class="btn ghost" href="{{ url_for('residents') }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Resident Record</h2>
+    <dl class="kv">
+      <dt>Resident ID</dt><dd><strong>{{ resident.resident_id }}</strong></dd>
+      <dt>Status</dt>
+      <dd>
+        {% if resident.status == 'SAFE' %}
+          <span class="badge safe">SAFE</span>
+        {% elif resident.status == 'MISSING' %}
+          <span class="badge missing">MISSING</span>
+        {% else %}
+          <span class="badge pending">NOT EVACUATED</span>
+        {% endif %}
+      </dd>
+      <dt>Face photos</dt><dd>{{ resident.photo_count or 0 }}</dd>
+      <dt>Last seen</dt>
+      <dd>{{ resident.last_seen_at.strftime('%b %d, %Y %I:%M %p') if resident.last_seen_at else '-' }}</dd>
+    </dl>
+
+    <div class="alert-box" style="margin-top:16px">
+      Changing the name also updates the labels in the live camera feed.
+      Old check-in records keep the name that was recorded at that time.
+    </div>
+
+    <a class="btn" style="margin-top:14px" href="{{ url_for('enroll_resident', resident_pk=resident.id) }}">
+      Manage Face Photos
+    </a>
+  </div>
+</div>
+{% endblock %}

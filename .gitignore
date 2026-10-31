@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.secret_key
+FIRST_LOGIN_CREDENTIALS.txt
+backups/
+logs/
+uploads/

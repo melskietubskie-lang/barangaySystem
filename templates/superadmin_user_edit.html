@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn" href="{{ back_url }}">&#8592; Back</a>
+{% endblock %}
+
+{% block content %}
+{% set entered_username = form.get('username') if form is not none else account.username %}
+{% set entered_fullname = form.get('fullname') if form is not none else account.fullname %}
+{% set selected_brgy = form.get('barangay_id') if form is not none else account.barangay_id %}
+{% set is_active = account.is_active %}
+
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Edit Account</h2>
+      <span class="badge {{ 'manual' if target_is_superadmin else 'neutral' }}">
+        {{ 'SUPERADMIN' if target_is_superadmin else 'ADMIN' }}
+      </span>
+    </div>
+
+    <form method="post" autocomplete="off" action="{{ url_for('superadmin_edit_user', user_pk=account.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="account-username">Username</label>
+        <input type="text" id="account-username" name="username"
+               value="{{ entered_username }}" required autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="account-fullname">Full name</label>
+        <input type="text" id="account-fullname" name="fullname"
+               value="{{ entered_fullname }}" autocomplete="off">
+      </div>
+
+      {% if target_is_superadmin %}
+        <div class="field">
+          <label>Barangay</label>
+          <input type="text" value="Global access — not assigned to a barangay" disabled>
+        </div>
+      {% else %}
+        <div class="field">
+          <label for="account-barangay">Assigned barangay</label>
+          <select id="account-barangay" name="barangay_id" required>
+            <option value="">Choose a barangay</option>
+            {% for brgy in barangays %}
+              <option value="{{ brgy.id }}"
+                {% if selected_brgy is not none and selected_brgy|string == brgy.id|string %}selected{% endif %}>
+                {{ brgy.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      {% endif %}
+
+      <div class="field">
+        <label for="account-password">New password</label>
+        <input type="password" id="account-password" name="password"
+               autocomplete="new-password"
+               placeholder="Leave blank to keep the current password">
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <button class="btn primary" type="submit">Save Changes</button>
+        <a class="btn" href="{{ back_url }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Account Details</h2>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <th>Account ID</th>
+            <td>{{ account.id }}</td>
+          </tr>
+          <tr>
+            <th>Role</th>
+            <td>{{ account.role }}</td>
+          </tr>
+          <tr>
+            <th>Status</th>
+            <td>
+              {% if is_active %}
+                <span class="badge safe">Active</span>
+              {% else %}
+                <span class="badge missing">Disabled</span>
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <th>Barangay</th>
+            <td>
+              {% if target_is_superadmin %}
+                Global
+              {% else %}
+                {{ account.barangay_name or '—' }}
+              {% endif %}
+            </td>
+          </tr>
+          <tr>
+            <th>Created</th>
+            <td>{{ account.created_at.strftime('%Y-%m-%d %H:%M') if account.created_at else '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    {% if target_is_superadmin %}
+      <p class="login-hint" style="text-align:left; margin-top:14px">
+        Superadmin accounts always have global access. They cannot be assigned to one barangay.
+      </p>
+    {% else %}
+      <p class="login-hint" style="text-align:left; margin-top:14px">
+        Moving this admin to another barangay changes which residents, records, events, and
+        camera they can access. Residents and history stay in their current barangay.
+      </p>
+    {% endif %}
+
+    <p class="login-hint" style="text-align:left">
+      Use the Enable/Disable button on the account list to change whether this account can sign in.
+    </p>
+  </div>
+</div>
+{% endblock %}

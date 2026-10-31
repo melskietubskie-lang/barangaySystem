@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn ghost" href="{{ url_for('residents') }}">&larr; Back to Residents</a>
+{% endblock %}
+
+{% block content %}
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0">Capture Face Photos</h2>
+      <span class="badge neutral" id="photo-counter">0 photos</span>
+    </div>
+
+    <div class="camera-box" id="camera-box">
+      <div class="placeholder" id="placeholder">
+        <span class="big">&#128247;</span>
+        <p>Click <strong>Start Camera</strong> to begin.</p>
+        <p class="muted">The browser will ask for permission to use the webcam.</p>
+      </div>
+      <video id="video" autoplay playsinline muted style="display:none"></video>
+      <canvas id="canvas" style="display:none"></canvas>
+    </div>
+
+    <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn primary" id="start-btn">&#9654; Start Camera</button>
+      <button class="btn success" id="capture-btn" disabled>&#9679; Capture Photo</button>
+      <label class="btn" for="file-input">&#128193; Upload Photos</label>
+      <input type="file" id="file-input" accept="image/*" multiple
+             style="display:none">
+    </div>
+
+    <div class="shot-grid" id="shot-grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>{{ resident.fullname }}</h2>
+    <dl class="kv">
+      <dt>Resident ID</dt><dd>{{ resident.resident_id }}</dd>
+      <dt>Family</dt><dd>{{ resident.family_name or '-' }}</dd>
+      <dt>Age / Gender</dt><dd>{{ resident.age or '-' }} / {{ resident.gender or '-' }}</dd>
+      <dt>Contact</dt><dd>{{ resident.contact or '-' }}</dd>
+      <dt>Address</dt><dd>{{ resident.address or '-' }}</dd>
+      <dt>Status</dt><dd><span class="badge pending">{{ resident.status }}</span></dd>
+    </dl>
+
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+
+    <div id="enroll-status" class="muted">
+      Upload {{ min_samples }} to {{ max_samples }} usable photos ({{ recommended }}
+      recommended). No face could be found in a photo if the message says
+      &ldquo;no face detected&rdquo; &mdash; retake that one.
+    </div>
+
+    <form method="post" action="{{ url_for('finalize_enrollment', resident_pk=resident.id) }}"
+          id="finish-form" style="margin-top:16px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn primary" type="submit">Finish Enrolment &rarr;</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.ENROLL_CONFIG = {
+    uploadUrl: "{{ url_for('upload_photo', resident_pk=resident.id) }}",
+    minSamples: {{ min_samples }},
+    recommended: {{ recommended }},
+    maxSamples: {{ max_samples }},
+    stored: {{ photo_total }},
+    csrfToken: "{{ csrf_token() }}"
+  };
+</script>
+<script src="{{ url_for('static', filename='js/capture.js') }}"></script>
+{% endblock %}

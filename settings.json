@@ -1,0 +1,9 @@
+{
+  "barangay_name": "Barangay Monitoring System",
+  "evacuation_center": "Barangay Evacuation Center",
+  "detection_model": "yunet-sface",
+  "face_tolerance": 0.45,
+  "consecutive_frames": 3,
+  "camera_index": 0,
+  "camera_mirror": true
+}

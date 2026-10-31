@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="margin-bottom:16px">
+  <form method="get" action="{{ url_for('residents') }}" class="row" style="align-items:end">
+    <div class="field" style="margin:0">
+      <label for="q">Search</label>
+      <input type="search" id="q" name="q" value="{{ search }}" placeholder="Name, ID or family">
+    </div>
+    <div class="field" style="margin:0">
+      <label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="">All</option>
+        <option value="NOT EVACUATED" {{ 'selected' if status == 'NOT EVACUATED' }}>Not Evacuated</option>
+        <option value="SAFE" {{ 'selected' if status == 'SAFE' }}>Safe</option>
+        <option value="MISSING" {{ 'selected' if status == 'MISSING' }}>Missing</option>
+      </select>
+    </div>
+    <div class="field" style="margin:0">
+      <label for="family">Family</label>
+      <select id="family" name="family">
+        <option value="">All Families</option>
+        {% for f in families %}
+          <option value="{{ f.family_name }}" {{ 'selected' if family == f.family_name }}>{{ f.family_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field" style="margin:0">
+      <button class="btn primary" type="submit">Filter</button>
+    </div>
+    <div class="field" style="margin:0">
+      <a class="btn ghost" href="{{ url_for('residents') }}">Reset</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2 style="margin:0">Resident Registry</h2>
+    <a class="btn small primary" href="{{ url_for('register') }}">+ Register</a>
+  </div>
+
+  {% if grouped %}
+    {% for fname, members in grouped.items() %}
+      <div style="margin-top:18px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <h3 style="margin:0">{{ fname }} Family</h3>
+          {% set safe_c = namespace(v=0) %}
+          {% for m in members %}{% if m.status == 'SAFE' %}{% set safe_c.v = safe_c.v + 1 %}{% endif %}{% endfor %}
+          <span class="badge {{ 'safe' if safe_c.v == members|length and members|length else 'pending' }}">{{ safe_c.v }} / {{ members|length }} safe</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Name</th>
+                <th>Age</th>
+                <th>Contact</th>
+                <th>Face</th>
+                <th>Status</th>
+                <th class="actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in members %}
+                <tr>
+                  <td><strong>{{ row.resident_id }}</strong></td>
+                  <td>
+                    {{ row.fullname }}
+                    {% if row.notes %}<div class="muted">{{ row.notes }}</div>{% endif %}
+                  </td>
+                  <td>{{ row.age or '-' }}</td>
+                  <td>{{ row.contact or '-' }}</td>
+                  <td>
+                    {% if row.faces >= 3 %}
+                      <span class="badge safe">{{ row.faces }} photos</span>
+                    {% elif row.faces %}
+                      <span class="badge pending">{{ row.faces }} photo</span>
+                    {% else %}
+                      <span class="badge missing">none</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if row.status == 'SAFE' %}
+                      <span class="badge safe">SAFE</span>
+                    {% elif row.status == 'MISSING' %}
+                      <span class="badge missing">MISSING</span>
+                    {% else %}
+                      <span class="badge pending">NOT EVACUATED</span>
+                    {% endif %}
+                    {% if row.last_seen_at %}
+                      <div class="muted">{{ row.last_seen_at.strftime('%b %d, %I:%M %p') }}</div>
+                    {% endif %}
+                  </td>
+                  <td class="actions">
+                    {% if row.status != 'SAFE' %}
+                      <form method="post" action="{{ url_for('update_resident_status', resident_pk=row.id) }}" style="display:inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="safe">
+                        <button class="btn small success" type="submit">Safe</button>
+                      </form>
+                    {% else %}
+                      <form method="post" action="{{ url_for('update_resident_status', resident_pk=row.id) }}" style="display:inline">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="action" value="reset">
+                        <button class="btn small" type="submit">Reset</button>
+                      </form>
+                    {% endif %}
+                    <a class="btn small" href="{{ url_for('edit_resident', resident_pk=row.id) }}">Edit</a>
+                    <a class="btn small" href="{{ url_for('enroll_resident', resident_pk=row.id) }}">Photos</a>
+                    <form method="post" action="{{ url_for('update_resident_status', resident_pk=row.id) }}" style="display:inline">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="hidden" name="action" value="reenroll">
+                      <button class="btn small ghost" type="submit">Re-enroll</button>
+                    </form>
+                    <form method="post" action="{{ url_for('delete_resident', resident_pk=row.id) }}" onsubmit="return confirm('Delete {{ row.fullname }} permanently?');" style="display:inline">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button class="btn small danger" type="submit">Delete</button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="empty">No residents found. <a href="{{ url_for('register') }}">Register the first one</a>.</div>
+  {% endif %}
+</div>
+{% endblock %}

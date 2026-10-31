@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn primary" href="{{ url_for('export_records') }}">&#11015; Export CSV</a>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom:16px">
+  <form method="get" action="{{ url_for('records') }}" class="row" style="align-items:end">
+    <div class="field" style="margin:0">
+      <label for="q">Search</label>
+      <input type="search" id="q" name="q" value="{{ search }}" placeholder="Name or resident ID">
+    </div>
+    <div class="field" style="margin:0">
+      <label for="event">Event</label>
+      <select id="event" name="event">
+        <option value="">All events</option>
+        {% for item in events %}
+          <option value="{{ item.id }}" {{ 'selected' if event_id | string == item.id | string }}>
+            {{ item.event_name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field" style="margin:0">
+      <label for="method">Method</label>
+      <select id="method" name="method">
+        <option value="">All</option>
+        <option value="FACE" {{ 'selected' if method == 'FACE' }}>Face recognition</option>
+        <option value="MANUAL" {{ 'selected' if method == 'MANUAL' }}>Manual</option>
+      </select>
+    </div>
+    <div class="field" style="margin:0">
+      <button class="btn primary" type="submit">Filter</button>
+    </div>
+    <div class="field" style="margin:0">
+      <a class="btn ghost" href="{{ url_for('records') }}">Reset</a>
+    </div>
+  </form>
+</div>
+
+{% if is_superadmin and selected_event %}
+<div class="card" style="margin-bottom:16px; border:1px solid var(--danger)">
+  <div class="card-head">
+    <h2 style="margin:0">Delete event</h2>
+  </div>
+  <p>
+    This permanently removes <strong>{{ selected_event.event_name }}</strong>
+    and all <strong>{{ event_record_count }}</strong> evacuation record(s) for it.
+  </p>
+  {% if selected_event.status == 'ACTIVE' %}
+    <p class="muted">
+      This is the active event. Deleting it will reset residents to
+      NOT EVACUATED and clear the live check-in feed.
+    </p>
+  {% endif %}
+  <form method="post"
+        action="{{ url_for('delete_evacuation_event', event_pk=selected_event.id) }}"
+        class="js-delete-event"
+        data-event-name="{{ selected_event.event_name }}"
+        data-record-count="{{ event_record_count }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn danger" type="submit">Delete event and all records</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-head">
+    <h2 style="margin:0">Evacuation Records ({{ rows | length }})</h2>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Resident</th>
+          <th>Name</th>
+          <th>Family</th>
+          <th>Method</th>
+          <th>Face distance</th>
+          <th>Status</th>
+          {% if is_superadmin %}<th>Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            <td>{{ row.checkin_time.strftime('%b %d, %Y') }}<div class="muted">{{ row.checkin_time.strftime('%I:%M:%S %p') }}</div></td>
+            <td><strong>{{ row.resident_code or row.code or '-' }}</strong></td>
+            <td>{{ row.fullname }}</td>
+            <td>{{ row.family_name or '-' }}</td>
+            <td>
+              <span class="badge {{ 'face' if row.method == 'FACE' else 'manual' }}">
+                {{ 'FACE' if row.method == 'FACE' else 'MANUAL' }}
+              </span>
+            </td>
+            <td>
+              {% if row.confidence is not none %}
+                {{ '%.3f' % row.confidence }}
+              {% else %}
+                <span class="muted">-</span>
+              {% endif %}
+            </td>
+            <td><span class="badge safe">{{ row.status }}</span></td>
+            {% if is_superadmin %}
+              <td>
+                <form method="post"
+                      action="{{ url_for('delete_evacuation_record', record_pk=row.id) }}"
+                      class="js-delete-record"
+                      data-name="{{ row.fullname or row.resident_code or 'this record' }}"
+                      style="display:inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="event" value="{{ event_id }}">
+                  <input type="hidden" name="method" value="{{ method }}">
+                  <input type="hidden" name="q" value="{{ search }}">
+                  <button class="btn small danger" type="submit">Delete</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ 8 if is_superadmin else 7 }}" class="empty">No evacuation records yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if is_superadmin %}
+<script>
+(function () {
+  document.querySelectorAll('.js-delete-record').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      var name = form.getAttribute('data-name') || 'this record';
+      if (!window.confirm('Delete the evacuation record for ' + name + '? This cannot be undone.')) {
+        event.preventDefault();
+      }
+    });
+  });
+
+  document.querySelectorAll('.js-delete-event').forEach(function (form) {
+    form.addEventListener('submit', function (event) {
+      var name = form.getAttribute('data-event-name') || 'this event';
+      var count = form.getAttribute('data-record-count') || '0';
+      var answer = window.prompt(
+        'This permanently deletes "' + name + '" and all ' + count +
+        ' record(s). Type DELETE to continue.'
+      );
+      if (answer !== 'DELETE') {
+        event.preventDefault();
+      }
+    });
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

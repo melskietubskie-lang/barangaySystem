@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <a class="btn" href="{{ url_for('export_records') }}">&#11015; Export CSV</a>
+  <button class="btn primary" onclick="window.print()">&#128424; Print Report</button>
+{% endblock %}
+
+{% block content %}
+
+<div class="grid cols-4" style="margin-bottom:16px">
+  <div class="card stat"><div class="value">{{ totals.total }}</div><div class="label">Total Residents</div></div>
+  <div class="card stat safe"><div class="value">{{ totals.safe }}</div><div class="label">Safe</div></div>
+  <div class="card stat pending"><div class="value">{{ totals.awaiting }}</div><div class="label">Awaiting</div></div>
+  <div class="card stat missing"><div class="value">{{ totals.missing }}</div><div class="label">Missing</div></div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Evacuation Progress by Family</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Family</th><th>Members</th><th>Safe</th><th>Remaining</th><th>Progress</th></tr></thead>
+        <tbody>
+          {% for row in by_family %}
+            <tr>
+              <td>{{ row.family_name }}</td>
+              <td>{{ row.members }}</td>
+              <td><span class="badge safe">{{ row.safe_members or 0 }}</span></td>
+              <td>{{ row.members - (row.safe_members or 0) }}</td>
+              <td style="width:140px">
+                <div class="progress">
+                  <span style="width: {{ (row.safe_members / row.members * 100) if row.members else 0 }}%"></span>
+                </div>
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="empty">No residents registered.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="grid cols-2" style="margin-top:16px">
+  <div class="card">
+    <h2>Residents Still Not Safe</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ID</th><th>Name</th><th>Age</th><th>Family</th><th>Contact</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for row in not_safe %}
+            <tr>
+              <td>{{ row.resident_id }}</td>
+              <td>{{ row.fullname }}</td>
+              <td>{{ row.age or '-' }}</td>
+              <td>{{ row.family_name or '-' }}</td>
+              <td>{{ row.contact or '-' }}</td>
+              <td>
+                {% if row.status == 'MISSING' %}
+                  <span class="badge missing">MISSING</span>
+                {% else %}
+                  <span class="badge pending">NOT EVACUATED</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6" class="empty">Everyone has been accounted for.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Check-in Method</h2>
+    <div class="table-wrap" style="margin-bottom:14px">
+      <table>
+        <thead><tr><th>Method</th><th>Check-ins</th></tr></thead>
+        <tbody>
+          {% for row in method_counts %}
+            <tr>
+              <td>
+                <span class="badge {{ 'face' if row.method == 'FACE' else 'manual' }}">
+                  {{ 'FACE' if row.method == 'FACE' else 'MANUAL' }}
+                </span>
+              </td>
+              <td>{{ row.total }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="2" class="empty">No check-ins yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Daily Check-ins</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Check-ins</th></tr></thead>
+        <tbody>
+          {% for row in timeline %}
+            <tr><td>{{ row.day }}</td><td>{{ row.total }}</td></tr>
+          {% else %}
+            <tr><td colspan="2" class="empty">No data yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block topbar_actions %}
+  <span class="status-line">
+    <span class="dot" id="cam-dot" style="background:var(--muted)"></span>
+    <span id="cam-state">camera closed</span>
+  </span>
+{% endblock %}
+
+{% block content %}
+<div class="grid cols-2">
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0">Live Camera Feed</h2>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="badge neutral" id="detector-badge">Tolerance {{ tolerance }}</span>
+        <button class="btn small primary" id="camera-toggle" type="button" disabled>Open Camera</button>
+      </div>
+    </div>
+
+    <div class="camera-box">
+      <img id="camera-stream" data-src="{{ url_for('video_feed') }}"
+           alt="Live camera feed" style="display:none">
+      <div class="placeholder" id="feed-placeholder" style="display:flex">
+        <span class="big">&#128247;</span>
+        <p id="feed-placeholder-text">Camera is closed. Click Open Camera to start.</p>
+      </div>
+    </div>
+
+    <div class="grid cols-4" style="margin-top:14px">
+      <div class="card stat"><div class="value" id="stat-faces">0</div><div class="label">Faces</div></div>
+      <div class="card stat safe"><div class="value" id="stat-known">0</div><div class="label">Identified</div></div>
+      <div class="card stat info"><div class="value" id="stat-registry">0</div><div class="label">Enrolled</div></div>
+      <div class="card stat"><div class="value" id="stat-fps">0</div><div class="label">FPS</div></div>
+    </div>
+
+    <div id="camera-warning" class="alert-box" style="margin-top:14px; display:none"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0">Recent Detections ({{ barangay.name if barangay else '' }})</h2>
+    </div>
+    <div class="feed-list" id="detection-feed">
+      <div class="empty">Waiting for someone to walk past the camera...</div>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2>Manual Check-in</h2>
+  <p class="muted">Use this when a resident cannot be recognised (no glasses, face covered, ...).</p>
+
+  <div class="row" style="align-items:end">
+    <div class="field" style="margin:0">
+      <label for="manual-search">Search resident</label>
+      <input type="search" id="manual-search" placeholder="Type a name or resident ID">
+    </div>
+  </div>
+
+  <div class="table-wrap" style="margin-top:12px">
+    <table>
+      <thead><tr><th>ID</th><th>Name</th><th>Family</th><th>Status</th><th class="actions">Action</th></tr></thead>
+      <tbody id="manual-results">
+        <tr><td colspan="5" class="empty">Start typing to search the registry.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.MONITOR_CONFIG = {
+    statusUrl: "{{ url_for('api_monitor_status') }}",
+    eventsUrl: "{{ url_for('api_events') }}",
+    checkinUrl: "{{ url_for('api_checkin') }}",
+    searchUrl: "{{ url_for('api_search') }}",
+    cameraStartUrl: "{{ url_for('api_camera_control', action='start') }}",
+    cameraStopUrl: "{{ url_for('api_camera_control', action='stop') }}",
+    csrfToken: "{{ csrf_token() }}"
+  };
+</script>
+<script src="{{ url_for('static', filename='js/monitoring.js') }}"></script>
+{% endblock %}

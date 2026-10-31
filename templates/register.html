@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Resident Information</h2>
+    <p class="muted" style="margin-bottom:14px">
+      After saving you will be taken to the photo capture page to enrol the
+      resident's face.
+    </p>
+
+    <form method="post" action="{{ url_for('register') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="fullname">Full Name *</label>
+        <input type="text" id="fullname" name="fullname" required
+               value="{{ form.fullname or '' }}" placeholder="Juan Dela Cruz">
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="age">Age</label>
+          <input type="number" id="age" name="age" min="0" max="120"
+                 value="{{ form.age or '' }}">
+        </div>
+        <div class="field">
+          <label for="gender">Gender</label>
+          <select id="gender" name="gender">
+            <option value="">Select...</option>
+            <option value="Male" {{ 'selected' if form.gender == 'Male' }}>Male</option>
+            <option value="Female" {{ 'selected' if form.gender == 'Female' }}>Female</option>
+            <option value="Other" {{ 'selected' if form.gender == 'Other' }}>Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="contact">Contact Number</label>
+          <input type="text" id="contact" name="contact" value="{{ form.contact or '' }}"
+                 placeholder="09xx xxx xxxx">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="address">Address / Purok</label>
+        <input type="text" id="address" name="address" value="{{ form.address or '' }}"
+               placeholder="Purok 3, Block 12">
+      </div>
+
+      <div class="row">
+        <div class="field">
+          <label for="family_name">Family Name *</label>
+          <input list="family_list" type="text" id="family_name" name="family_name"
+                 value="{{ form.family_name or '' }}" placeholder="Dela Cruz" required>
+          <datalist id="family_list">
+            {% for f in families %}
+              <option value="{{ f.family_name }}">
+            {% endfor %}
+          </datalist>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="notes">Notes (optional)</label>
+        <input type="text" id="notes" name="notes" value="{{ form.notes or '' }}"
+               placeholder="PWD, needs assistance, ...">
+      </div>
+
+      <button class="btn primary" type="submit">Save &amp; Capture Photos &rarr;</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>How enrolment works</h2>
+    <ol style="color:var(--muted);line-height:1.9;padding-left:18px">
+      <li>The resident record is created and given an ID like <strong>RES-0001</strong>.</li>
+      <li>The capture page opens your webcam and takes photos of the resident.</li>
+      <li>Each photo is converted into a 128-d face vector (SFace) and stored in MySQL.</li>
+      <li>At least <strong>{{ min_face_samples }} usable photos</strong> are required (5+ is recommended).</li>
+      <li>When the resident walks past the monitoring camera, the system matches the
+          face and marks them <strong>SAFE</strong> automatically.</li>
+    </ol>
+
+    <div class="alert-box" style="margin-top:14px">
+      Tips for good photos: face the camera, keep the face centred and well lit,
+      and take the shots from slightly different angles.
+    </div>
+  </div>
+</div>
+{% endblock %}
