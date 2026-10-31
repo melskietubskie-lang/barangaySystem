@@ -149,9 +149,25 @@
     {% endif %}
   </div>
 
+  {% if superadmins %}
   <div class="card">
     <div class="card-head">
-      <h2 style="margin:0; font-size:17px">Add Superadmin</h2>
+      <h2 style="margin:0; font-size:17px">Superadmin Account</h2>
+    </div>
+    <p class="muted" style="margin-top:0">
+      This installation has exactly one superadmin account:
+      <strong>{{ superadmins[0].username }}</strong>.
+    </p>
+    <p class="login-hint" style="text-align:left">
+      Use <strong>Edit</strong> above to change its username or password.
+      If that password is ever lost, recovery needs direct database access
+      (see the README).
+    </p>
+  </div>
+  {% else %}
+  <div class="card">
+    <div class="card-head">
+      <h2 style="margin:0; font-size:17px">Create Superadmin</h2>
     </div>
     <form method="post" action="{{ url_for('superadmin_create_superadmin') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -170,8 +186,10 @@
       <button class="btn primary" type="submit">Create Superadmin</button>
     </form>
     <p class="login-hint" style="text-align:left; margin-top:14px">
-      Superadmins can manage every barangay and administrator account. Keep this list small.
+      The system keeps exactly one superadmin account. It can manage every
+      barangay and administrator account.
     </p>
   </div>
+  {% endif %}
 </div>
 {% endblock %}

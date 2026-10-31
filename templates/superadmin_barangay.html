@@ -38,27 +38,39 @@
 
   <div class="card">
     <div class="card-head">
-      <h2 style="margin:0; font-size:17px">Add Admin Account</h2>
+      <h2 style="margin:0; font-size:17px">Administrator Account</h2>
     </div>
-    <form method="post" action="{{ url_for('superadmin_create_admin', barangay_pk=barangay.id) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="field">
-        <label for="admin-username">Username</label>
-        <input type="text" id="admin-username" name="username" required autocomplete="off">
-      </div>
-      <div class="field">
-        <label for="admin-fullname">Full name</label>
-        <input type="text" id="admin-fullname" name="fullname" placeholder="Barangay Administrator">
-      </div>
-      <div class="field">
-        <label for="admin-password">Password</label>
-        <input type="password" id="admin-password" name="password" required autocomplete="new-password">
-      </div>
-      <button class="btn primary" type="submit">Create Admin</button>
-    </form>
-    <p class="login-hint" style="text-align:left; margin-top:14px">
-      This account can only see and manage {{ barangay.name }}.
-    </p>
+    {% if admins %}
+      <p class="muted" style="margin-top:0">
+        This barangay already has its administrator account:
+        <strong>{{ admins[0].username }}</strong>.
+      </p>
+      <p class="login-hint" style="text-align:left">
+        Each barangay has exactly one admin account. Use <strong>Edit</strong>
+        below to change its username, full name or password.
+      </p>
+    {% else %}
+      <form method="post" action="{{ url_for('superadmin_create_admin', barangay_pk=barangay.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="admin-username">Username</label>
+          <input type="text" id="admin-username" name="username" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="admin-fullname">Full name</label>
+          <input type="text" id="admin-fullname" name="fullname" placeholder="Barangay Administrator">
+        </div>
+        <div class="field">
+          <label for="admin-password">Password</label>
+          <input type="password" id="admin-password" name="password" required autocomplete="new-password">
+        </div>
+        <button class="btn primary" type="submit">Create Admin</button>
+      </form>
+      <p class="login-hint" style="text-align:left; margin-top:14px">
+        This is the only admin account this barangay can have. It can only see
+        and manage {{ barangay.name }}.
+      </p>
+    {% endif %}
   </div>
 </div>
 
@@ -109,7 +121,7 @@
     </div>
   {% else %}
     <div class="empty">
-      No admin account yet. Add one above before handing this barangay over.
+      No admin account yet. Create the barangay's single admin account above.
     </div>
   {% endif %}
 </div>

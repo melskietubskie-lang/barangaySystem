@@ -403,10 +403,10 @@ the control panel for the whole installation:
 
 * create a barangay and set its evacuation center and camera index,
 * open **Manage** on a barangay to change its details,
-* create one or more admin accounts for that barangay,
+* create that barangay's **single** admin account (the form is replaced by a
+  notice once the account exists),
 * **edit** an account's username, full name, password and assigned barangay,
-* enable or disable accounts (a disabled account can no longer sign in),
-* create additional superadmin accounts.
+* enable or disable accounts (a disabled account can no longer sign in).
 
 A superadmin can also work inside any barangay. Press **Open Workspace** on a
 barangay row (or on its Manage page). The same dashboard, residents, face
@@ -425,7 +425,40 @@ The change also applies immediately to an admin who is already signed in.
 Each barangay admin only sees the residents, events, records and camera of the
 barangay linked to their account. Creating a second barangay and a separate
 admin account therefore gives you two completely separate tenant views in the
-same installation. At least one active superadmin is always kept.
+same installation.
+
+### One admin per barangay, one superadmin
+
+The installation enforces two fixed rules:
+
+* **Exactly one admin account per barangay.** Once a barangay has its admin, the
+  *Add Admin* form is replaced by a notice and the create route rejects any
+  request that tries to add another. Reassigning an admin into a barangay that
+  already has one is rejected as well. To change who runs a barangay, edit that
+  account (username, full name, password) instead of creating a second one. If
+  the admin is locked out, re-enable the account or reset its password - do not
+  create a replacement, because a second row cannot exist.
+* **Exactly one superadmin.** The *Create Superadmin* form only appears when no
+  superadmin exists, and the create route rejects a second one. The last active
+  superadmin cannot be disabled.
+
+Because of the one-admin rule, only one camera operator per barangay can stream
+at a time: browser camera sessions belong to the account. Two people inside the
+same barangay cannot run cameras simultaneously; one operator per barangay is
+the supported arrangement.
+
+### Recovering the superadmin password
+
+With a single superadmin, a lost password cannot be repaired from the user
+interface. On the server machine, stop the app and run:
+
+```bat
+.venv\Scripts\python.exe -c "import db; from werkzeug.security import generate_password_hash; db.execute(\"UPDATE users SET password = %s WHERE role = 'SUPERADMIN'\", (generate_password_hash('choose-a-strong-password'),))"
+```
+
+Start the app again and sign in with the new password. This command is
+equivalent to full system access, so keep the database credentials and `.env`
+private.
 
 ---
 

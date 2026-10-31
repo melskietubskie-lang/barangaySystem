@@ -740,9 +740,27 @@ def superadmin_edit_barangay(barangay_pk):
 @login_required
 @superadmin_required
 def superadmin_create_admin(barangay_pk):
-    if not db.get_barangay(barangay_pk):
+    barangay = db.get_barangay(barangay_pk)
+    if not barangay:
         flash("Barangay not found.", "error")
         return redirect(url_for("superadmin_dashboard"))
+
+    # Each barangay has exactly one administrator account. Check the database
+    # as well as the page, so a hand-crafted POST cannot add a second one.
+    existing_admin = db.query_one(
+        "SELECT username FROM users WHERE barangay_id = %s AND role = 'ADMIN' LIMIT 1",
+        (barangay_pk,),
+    )
+    if existing_admin:
+        flash(
+            "{0} already has its administrator account ('{1}'). "
+            "Edit that account instead.".format(
+                barangay.get("name") or "This barangay",
+                existing_admin["username"],
+            ),
+            "error",
+        )
+        return redirect(url_for("superadmin_edit_barangay", barangay_pk=barangay_pk))
 
     username = (request.form.get("username") or "").strip()
     password = request.form.get("password") or ""
@@ -769,6 +787,17 @@ def superadmin_create_admin(barangay_pk):
 @login_required
 @superadmin_required
 def superadmin_create_superadmin():
+    existing_superadmin = db.query_one(
+        "SELECT username FROM users WHERE role = 'SUPERADMIN' ORDER BY id LIMIT 1"
+    )
+    if existing_superadmin:
+        flash(
+            "A superadmin account already exists ('{0}'). "
+            "Edit that account instead.".format(existing_superadmin["username"]),
+            "error",
+        )
+        return redirect(url_for("superadmin_dashboard"))
+
     username = (request.form.get("username") or "").strip()
     password = request.form.get("password") or ""
     fullname = (request.form.get("fullname") or "").strip() or "System Superadmin"
@@ -829,6 +858,27 @@ def superadmin_edit_user(user_pk):
                 selected_brgy = None
             if not selected_brgy or not db.get_barangay(selected_brgy):
                 errors.append("Choose a valid barangay for this admin.")
+
+        # A barangay has exactly one administrator account. Reassigning an
+        # admin into a barangay that already has one would create a second.
+        if (
+            not target_is_superadmin
+            and selected_brgy
+            and selected_brgy != target.get("barangay_id")
+        ):
+            occupied = db.query_one(
+                "SELECT username FROM users WHERE barangay_id = %s "
+                "AND role = 'ADMIN' AND id <> %s LIMIT 1",
+                (selected_brgy, user_pk),
+            )
+            if occupied:
+                occupied_barangay = db.get_barangay(selected_brgy) or {}
+                errors.append(
+                    "{0} already has its administrator account ('{1}').".format(
+                        occupied_barangay.get("name") or "That barangay",
+                        occupied["username"],
+                    )
+                )
 
         if not username:
             errors.append("Username is required.")
