@@ -215,11 +215,14 @@ process; each user's camera stays on that user's own device.
 * Keep `.env` private. It is already excluded by `.gitignore` if the project is
   ever placed under Git. Restrict it to the Windows account that runs the app.
 
-* The server binds to `127.0.0.1` by default. Keep it that way unless you have
-  added a reverse proxy, HTTPS and firewall rules.
+* The server binds to `127.0.0.1`. Public traffic arrives only through the
+  Tailscale Funnel described in 2.8, which forwards to `127.0.0.1:5001`; nothing
+  else on the machine is exposed. MySQL and phpMyAdmin stay unreachable from the
+  internet.
 
-* Set `SESSION_COOKIE_SECURE=1` in `.env` **only** when the app is served over
-  HTTPS. Leaving it `0` is correct for localhost HTTP.
+* `SESSION_COOKIE_SECURE=1` is set because the site is now served over HTTPS.
+  Use the `https://desktop-43jrdki.tailf96257.ts.net/` address everywhere. Plain
+  `http://127.0.0.1:5001` still loads pages but cannot keep a signed-in session.
 
 * Failed logins are throttled to **5 attempts per 5 minutes per username/IP**
   and then locked for **5 minutes**. These values can be changed with
@@ -241,30 +244,81 @@ use **their own camera**. The browser captures frames and posts them to the
 application, where the existing face engine performs recognition. The user's
 camera is never opened by the server.
 
-**Do not port-forward the local `127.0.0.1:5001` server as-is.** For public use:
+**Do not port-forward the local `127.0.0.1:5001` server as-is.** This installation
+uses **Tailscale Funnel**, which publishes the local server over HTTPS without
+opening a router port:
 
-1. Put the application behind a reverse proxy or tunnel that provides HTTPS,
-   for example Caddy, Nginx, or Cloudflare Tunnel during testing.
-2. Keep the Flask/Waitress process bound to `127.0.0.1` when the proxy runs on
-   the same machine.
-3. Set `SESSION_COOKIE_SECURE=1` and `TRUST_PROXY=1` in `.env` after HTTPS is
-   working. `TRUST_PROXY=1` lets Flask honour the proxy's `X-Forwarded-Proto`
-   and `X-Forwarded-For` headers; do not enable it without a trusted proxy.
-4. Use a real domain name and a valid TLS certificate. Browsers only allow
-   camera access on HTTPS (or `localhost` during local testing).
-5. Keep MySQL and phpMyAdmin private. Only the HTTPS site should be exposed.
-6. Use a hosted server or VPS for permanent online use. A home/office PC is a
-   fragile public server because of power, internet and update reliability.
+```
+https://desktop-43jrdki.tailf96257.ts.net/
+|-- proxy http://127.0.0.1:5001
+```
+
+### How it was set up (one time)
+
+1. Install Tailscale for Windows and sign in with the barangay's account.
+2. In the Tailscale admin console, enable **Funnel** for the machine and enable
+   **HTTPS certificates** for the tailnet (Funnel requires both).
+3. Publish the app: `tailscale funnel --bg 5001`
+4. Confirm: `tailscale funnel status`
+5. `.env` must contain:
+
+   ```
+   TRUST_PROXY=1
+   SESSION_COOKIE_SECURE=1
+   BROWSER_CAMERA_CAPTURE_MS=1200
+   ```
+
+6. Restart the app (`start_hidden.vbs`) so the new settings load.
+
+`TRUST_PROXY=1` lets Flask honour the tunnel's `X-Forwarded-Proto` and
+`X-Forwarded-For` headers, so redirects stay on HTTPS and the login throttle
+sees the real client IP. It is safe here because Waitress still binds only
+`127.0.0.1`. **Do not enable it when nothing is proxying the app.**
+
+To stop publishing: `tailscale funnel --https=443 off`. The tunnel and its
+settings survive reboots; the Tailscale service is set to Automatic.
+
+### What changes once HTTPS is the only public entry point
+
+- With `SESSION_COOKIE_SECURE=1`, the login cookie is never sent over plain HTTP.
+  Open the `https://desktop-43jrdki.tailf96257.ts.net/` address on **every**
+  machine, including this one. `http://127.0.0.1:5001` still serves the pages but
+  cannot keep a signed-in session.
+- Browsers only allow camera access on HTTPS (or `localhost`), which is why the
+  tunnel is required for remote users.
+- MySQL, phpMyAdmin and the LAN address stay private. Only the Funnel URL is
+  reachable from the internet.
+- The Funnel URL is public: anyone who has it reaches the login page. Password
+  strength and the 5-attempts/5-minute lockout are the only gate, so give every
+  operator their own account and a unique password.
+
+### Accounts and concurrency
+
+Each browser camera session belongs to one `(barangay, user)` pair. **One login
+per person who operates a camera.** Two people sharing an account collide: the
+frame counters merge, Stop closes both, and the 3-frame confirmation can be
+split between two cameras.
+
+Measured on this machine (i7-9750H, 640x480 frames, YuNet + SFace): **about
+71 ms of CPU per frame**. Six operators at 1200 ms each is roughly 5 frames per
+second, about **36% of one core**, so 4-6 concurrent cameras are comfortable.
+Raise `BROWSER_CAMERA_CAPTURE_MS` to 1500-2000 if the machine is also doing
+registration work. Keep `WAITRESS_THREADS=8` unless measurements say otherwise.
+
+A home/office PC is still a fragile public server: it must stay powered and
+online. Keep sleep/hibernate disabled while on AC, use a UPS if possible, and
+move to a hosted server or VPS if the system becomes official records
+infrastructure or must survive outages. Keep an off-site backup because the
+machine is now the single point of failure.
 
 Browser camera selection uses device names (for example *Integrated Camera* or
 *USB Video Device*), not OpenCV's numeric index. The numeric **Camera index**
 setting applies only to the server-side kiosk mode. On the monitoring page,
 choose **My laptop / USB camera** and pick the camera from the browser list.
 
-Concurrent browser camera users share the server's CPU. Start with one camera
-operator per barangay and increase `WAITRESS_THREADS` only after measuring the
-load. Face frames are sensitive personal data, so use HTTPS, keep logs and
-backups private, and obtain the residents' consent where required.
+Face frames are sensitive personal data, so use HTTPS, keep logs and backups
+private, and obtain the residents' consent where required.
+
 
 ---
 
