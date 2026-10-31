@@ -444,5 +444,18 @@ class BrowserCameraManager:
         for session in sessions:
             session.reset_session()
 
+    def stop_barangay(self, barangay_id):
+        """Close every browser camera session that belongs to a barangay."""
+        try:
+            brgy_id = int(barangay_id)
+        except (TypeError, ValueError):
+            return 0
+        with self._lock:
+            keys = [key for key in self._sessions if key[0] == brgy_id]
+            sessions = [self._sessions.pop(key) for key in keys]
+        for session in sessions:
+            session.close()
+        return len(sessions)
+
 
 browser_camera_service = BrowserCameraManager()

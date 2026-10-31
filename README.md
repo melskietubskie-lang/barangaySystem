@@ -406,7 +406,8 @@ the control panel for the whole installation:
 * create that barangay's **single** admin account (the form is replaced by a
   notice once the account exists),
 * **edit** an account's username, full name, password and assigned barangay,
-* enable or disable accounts (a disabled account can no longer sign in).
+* enable or disable accounts (a disabled account can no longer sign in),
+* delete a barangay and everything in it (see *Deleting a barangay* below).
 
 A superadmin can also work inside any barangay. Press **Open Workspace** on a
 barangay row (or on its Manage page). The same dashboard, residents, face
@@ -446,6 +447,29 @@ Because of the one-admin rule, only one camera operator per barangay can stream
 at a time: browser camera sessions belong to the account. Two people inside the
 same barangay cannot run cameras simultaneously; one operator per barangay is
 the supported arrangement.
+
+### Deleting a barangay
+
+The superadmin's barangay page ends with a **Danger Zone** card. It shows what
+the deletion would remove - the admin account, residents, face encodings,
+events, records and photo files - and requires two confirmations:
+
+1. type `DELETE` exactly, and
+2. re-enter the superadmin password.
+
+Both checks run on the server, not just in the page. The deletion runs in one
+transaction: face encodings, records, events, residents, the barangay's admin
+account, then the barangay row itself. If any step fails, nothing is changed.
+
+After the commit the barangay's photo and snapshot folders are removed from
+disk, its local and browser camera sessions are stopped, the face registry is
+reloaded so deleted faces stop matching immediately, and an entry is written to
+`system_logs` and `logs/app.log` so the deletion stays visible afterwards.
+
+This cannot be undone. A backup taken beforehand is the only way back, and
+restoring that backup brings back every barangay, not only the deleted one.
+Deleting a barangay also deletes its admin account, so anyone signed in to that
+barangay is signed out on their next request.
 
 ### Recovering the superadmin password
 

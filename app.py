@@ -594,6 +594,55 @@ def superadmin_account_redirect(user):
     return redirect(url_for("superadmin_dashboard"))
 
 
+def _barangay_file_count(barangay_pk):
+    """Count photo and snapshot files stored on disk for a barangay."""
+    total = 0
+    for root in (
+        os.path.join(config.RESIDENT_PHOTO_FOLDER, str(barangay_pk)),
+        os.path.join(config.SNAPSHOT_FOLDER, str(barangay_pk)),
+    ):
+        try:
+            for _dirpath, _dirnames, filenames in os.walk(root):
+                total += len(filenames)
+        except OSError:
+            pass
+    return total
+
+
+def barangay_delete_summary(barangay_pk):
+    """What deleting a barangay would remove, shown before confirming."""
+    return {
+        "admins": db.query_value(
+            "SELECT COUNT(*) FROM users WHERE barangay_id = %s AND role = 'ADMIN'",
+            (barangay_pk,),
+            default=0,
+        ),
+        "residents": db.query_value(
+            "SELECT COUNT(*) FROM residents WHERE barangay_id = %s",
+            (barangay_pk,),
+            default=0,
+        ),
+        "encodings": db.query_value(
+            "SELECT COUNT(*) FROM face_encodings fe "
+            "JOIN residents r ON r.id = fe.resident_id "
+            "WHERE r.barangay_id = %s",
+            (barangay_pk,),
+            default=0,
+        ),
+        "events": db.query_value(
+            "SELECT COUNT(*) FROM evacuation_events WHERE barangay_id = %s",
+            (barangay_pk,),
+            default=0,
+        ),
+        "records": db.query_value(
+            "SELECT COUNT(*) FROM evacuation_records WHERE barangay_id = %s",
+            (barangay_pk,),
+            default=0,
+        ),
+        "files": _barangay_file_count(barangay_pk),
+    }
+
+
 @app.route("/superadmin")
 @login_required
 @superadmin_required
@@ -733,7 +782,137 @@ def superadmin_edit_barangay(barangay_pk):
         title=barangay["name"],
         barangay=barangay,
         admins=admins,
+        delete_summary=barangay_delete_summary(barangay_pk),
     )
+
+
+@app.route("/superadmin/barangays/<int:barangay_pk>/delete", methods=["POST"])
+@login_required
+@superadmin_required
+def superadmin_delete_barangay(barangay_pk):
+    barangay = db.get_barangay(barangay_pk)
+    if not barangay:
+        flash("Barangay not found. It may already have been deleted.", "error")
+        return redirect(url_for("superadmin_dashboard"))
+
+    edit_url = url_for("superadmin_edit_barangay", barangay_pk=barangay_pk)
+    confirmation = (request.form.get("confirm") or "").strip()
+    password = request.form.get("password") or ""
+    user = current_user() or {}
+
+    if confirmation != "DELETE":
+        flash('Type DELETE exactly to confirm the deletion. Nothing was deleted.', "error")
+        return redirect(edit_url)
+
+    if not password or not check_password_hash(user.get("password") or "", password):
+        camera_service.log_event(
+            "Rejected deletion of barangay '{0}' (id={1}) by '{2}': "
+            "incorrect superadmin password.".format(
+                barangay.get("name"), barangay_pk, user.get("username") or "unknown"
+            ),
+            "WARNING",
+            barangay_pk,
+        )
+        flash("The superadmin password is incorrect. Nothing was deleted.", "error")
+        return redirect(edit_url)
+
+    summary = barangay_delete_summary(barangay_pk)
+
+    # Remove children before the barangay row. Every one of these foreign keys
+    # uses ON DELETE RESTRICT, so the order matters and the whole thing runs in
+    # one transaction: a failure leaves the barangay untouched.
+    try:
+        with db.connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                "SELECT id, name FROM barangays WHERE id = %s FOR UPDATE",
+                (barangay_pk,),
+            )
+            if cursor.fetchone() is None:
+                raise RuntimeError("The barangay disappeared during deletion")
+
+            cursor.execute(
+                "DELETE fe FROM face_encodings fe "
+                "JOIN residents r ON r.id = fe.resident_id "
+                "WHERE r.barangay_id = %s",
+                (barangay_pk,),
+            )
+            cursor.execute(
+                "DELETE FROM evacuation_records WHERE barangay_id = %s",
+                (barangay_pk,),
+            )
+            cursor.execute(
+                "DELETE FROM evacuation_events WHERE barangay_id = %s",
+                (barangay_pk,),
+            )
+            cursor.execute(
+                "DELETE FROM residents WHERE barangay_id = %s",
+                (barangay_pk,),
+            )
+            cursor.execute(
+                "DELETE FROM users WHERE barangay_id = %s",
+                (barangay_pk,),
+            )
+            cursor.execute("DELETE FROM barangays WHERE id = %s", (barangay_pk,))
+            if cursor.rowcount != 1:
+                raise RuntimeError("The barangay row was not removed")
+            cursor.close()
+    except Exception:
+        app.logger.exception("Could not delete barangay %s", barangay_pk)
+        flash("The barangay could not be deleted. Nothing was changed.", "error")
+        return redirect(edit_url)
+
+    # The database is committed. Clean up what SQL cannot reach.
+    try:
+        camera_service.stop_camera(barangay_pk)
+    except Exception:
+        app.logger.exception("Could not stop the local camera for barangay %s", barangay_pk)
+    try:
+        browser_camera_service.stop_barangay(barangay_pk)
+    except Exception:
+        app.logger.exception("Could not stop browser cameras for barangay %s", barangay_pk)
+
+    for folder in (
+        os.path.join(config.RESIDENT_PHOTO_FOLDER, str(barangay_pk)),
+        os.path.join(config.SNAPSHOT_FOLDER, str(barangay_pk)),
+    ):
+        try:
+            if os.path.isdir(folder):
+                shutil.rmtree(folder)
+        except Exception:
+            app.logger.exception("Could not remove %s", folder)
+
+    try:
+        face_engine.registry.reload()
+    except Exception:
+        app.logger.exception("Could not reload the face registry after deleting a barangay")
+
+    try:
+        workspace_id = int(session.get(SUPERADMIN_WORKSPACE_KEY) or 0)
+    except (TypeError, ValueError):
+        workspace_id = 0
+    if workspace_id == barangay_pk:
+        session.pop(SUPERADMIN_WORKSPACE_KEY, None)
+
+    message = (
+        "Barangay '{name}' (id={id}) permanently deleted by superadmin '{user}': "
+        "{admins} admin, {residents} resident(s), {encodings} face encoding(s), "
+        "{events} event(s), {records} record(s), {files} file(s)."
+    ).format(
+        name=barangay.get("name"),
+        id=barangay_pk,
+        user=user.get("username") or "unknown",
+        **summary
+    )
+    camera_service.log_event(message, "WARNING", None)
+    app.logger.warning(message)
+
+    flash(
+        'Barangay "{0}" and all of its accounts, residents, events, records '
+        "and photos were deleted.".format(barangay.get("name")),
+        "success",
+    )
+    return redirect(url_for("superadmin_dashboard"))
 
 
 @app.route("/superadmin/barangays/<int:barangay_pk>/admins", methods=["POST"])

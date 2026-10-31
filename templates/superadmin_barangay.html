@@ -125,4 +125,44 @@
     </div>
   {% endif %}
 </div>
+
+<div class="card" style="margin-top:16px; border:1px solid var(--danger)">
+  <div class="card-head">
+    <h2 style="margin:0; font-size:17px">Danger Zone</h2>
+    <span class="badge missing">Permanent</span>
+  </div>
+  <p style="margin-top:0">
+    Deleting <strong>{{ barangay.name }}</strong> permanently removes the
+    barangay and everything in it:
+  </p>
+  <ul class="muted" style="margin:0 0 14px 18px">
+    <li>{{ delete_summary.admins }} administrator account{{ '' if delete_summary.admins == 1 else 's' }}</li>
+    <li>{{ delete_summary.residents }} resident{{ '' if delete_summary.residents == 1 else 's' }}
+        and {{ delete_summary.encodings }} face encoding{{ '' if delete_summary.encodings == 1 else 's' }}</li>
+    <li>{{ delete_summary.events }} evacuation event{{ '' if delete_summary.events == 1 else 's' }}
+        and {{ delete_summary.records }} record{{ '' if delete_summary.records == 1 else 's' }}</li>
+    <li>{{ delete_summary.files }} resident photo / snapshot file{{ '' if delete_summary.files == 1 else 's' }} on disk</li>
+  </ul>
+  <p class="muted">
+    This cannot be undone. A database backup is the only way back, and it
+    restores every barangay, not just this one.
+  </p>
+  <form method="post"
+        action="{{ url_for('superadmin_delete_barangay', barangay_pk=barangay.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="delete-confirm">Type DELETE to confirm</label>
+      <input type="text" id="delete-confirm" name="confirm" required
+             autocomplete="off" placeholder="DELETE">
+    </div>
+    <div class="field">
+      <label for="delete-password">Your superadmin password</label>
+      <input type="password" id="delete-password" name="password" required
+             autocomplete="current-password">
+    </div>
+    <button class="btn danger" type="submit">
+      Delete {{ barangay.name }} permanently
+    </button>
+  </form>
+</div>
 {% endblock %}
