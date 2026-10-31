@@ -20,6 +20,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import config
 import db
 import face_engine
+from browser_camera_service import browser_camera_service
 from camera_service import camera_service
 
 
@@ -32,6 +33,13 @@ app.config["SESSION_COOKIE_SECURE"] = config.SESSION_COOKIE_SECURE
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
     days=config.PERMANENT_SESSION_LIFETIME_DAYS
 )
+
+if config.TRUST_PROXY:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+
+    app.wsgi_app = ProxyFix(
+        app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1
+    )
 
 
 @app.after_request
@@ -447,8 +455,22 @@ def handle_camera_confirmation(info, distance, jpeg_bytes):
     return created
 
 
-# This callback runs inside the camera thread, i.e. without a request context.
+# These callbacks run inside camera threads / request threads, so they pass the
+# barangay explicitly and must never depend on Flask's session object.
 camera_service.on_confirmed = handle_camera_confirmation
+browser_camera_service.on_confirmed = handle_camera_confirmation
+
+
+def reset_camera_tracking(barangay_id):
+    """Forget pending matches in both local and browser camera sessions."""
+    camera_service.reset_tracking(barangay_id)
+    browser_camera_service.reset_tracking(barangay_id)
+
+
+def reset_camera_session(barangay_id):
+    """Clear tracking and live detections for both camera modes."""
+    camera_service.reset_session(barangay_id)
+    browser_camera_service.reset_session(barangay_id)
 
 
 # =====================================================================
@@ -548,6 +570,14 @@ def login():
 
 @app.route("/logout")
 def logout():
+    user = current_user()
+    if user and user.get("id"):
+        try:
+            brgy_id = get_session_barangay_id()
+            if brgy_id:
+                browser_camera_service.stop_session(brgy_id, user["id"])
+        except Exception:
+            pass
     session.clear()
     flash("You have been signed out.", "info")
     return redirect(url_for("login"))
@@ -610,6 +640,11 @@ def superadmin_open_workspace():
         flash("Choose a valid barangay workspace.", "error")
         return redirect(url_for("superadmin_dashboard"))
 
+    user = current_user() or {}
+    old_brgy_id = get_session_barangay_id()
+    if old_brgy_id and user.get("id"):
+        browser_camera_service.stop_session(old_brgy_id, user["id"])
+
     session[SUPERADMIN_WORKSPACE_KEY] = brgy_id
     flash("Now viewing {0} as superadmin.".format(barangay["name"]), "success")
     return redirect(url_for("dashboard"))
@@ -619,6 +654,10 @@ def superadmin_open_workspace():
 @login_required
 @superadmin_required
 def superadmin_exit_workspace():
+    user = current_user() or {}
+    old_brgy_id = get_session_barangay_id()
+    if old_brgy_id and user.get("id"):
+        browser_camera_service.stop_session(old_brgy_id, user["id"])
     session.pop(SUPERADMIN_WORKSPACE_KEY, None)
     flash("Exited the barangay workspace.", "info")
     return redirect(url_for("superadmin_dashboard"))
@@ -1311,11 +1350,11 @@ def update_resident_status(resident_pk):
             "WHERE id = %s AND barangay_id = %s",
             (resident_pk, brgy_id),
         )
-        camera_service.reset_tracking(brgy_id)
+        reset_camera_tracking(brgy_id)
         flash("{name} was reset to NOT EVACUATED.".format(name=resident["fullname"]), "info")
     elif action == "missing":
         db.execute("UPDATE residents SET status = 'MISSING' WHERE id = %s AND barangay_id = %s", (resident_pk, brgy_id))
-        camera_service.reset_tracking(brgy_id)
+        reset_camera_tracking(brgy_id)
         flash("{name} was flagged as MISSING.".format(name=resident["fullname"]), "info")
     elif action == "reenroll":
         db.execute("DELETE FROM face_encodings WHERE resident_id = %s", (resident_pk,))
@@ -1330,7 +1369,7 @@ def update_resident_status(resident_pk):
             face_engine.registry.reload()
         except Exception:
             app.logger.exception("Could not reload the face registry")
-        camera_service.reset_tracking(brgy_id)
+        reset_camera_tracking(brgy_id)
         flash("Face data cleared. Capture new photos for {name}.".format(name=resident["fullname"]), "info")
         return redirect(url_for("enroll_resident", resident_pk=resident_pk))
 
@@ -1378,7 +1417,7 @@ def delete_resident(resident_pk):
         face_engine.registry.reload()
     except Exception:
         app.logger.exception("Could not reload the face registry")
-    camera_service.reset_tracking(brgy_id)
+    reset_camera_tracking(brgy_id)
     flash("{name} was removed from the registry.".format(name=resident["fullname"]), "info")
     return redirect(url_for("residents"))
 
@@ -1453,6 +1492,7 @@ def monitoring():
         title="Live Monitoring",
         tolerance=float(db.load_settings().get("face_tolerance", config.FACE_MATCH_TOLERANCE)),
         barangay_id=brgy_id,
+        browser_frame_interval_ms=config.BROWSER_CAMERA_CAPTURE_MS,
     )
 
 
@@ -1482,7 +1522,7 @@ def video_feed():
     )
 
 
-def offline_status(barangay_id, message, state="offline"):
+def offline_status(barangay_id, message, state="offline", mode="server"):
     registry_size = 0
     if barangay_id:
         try:
@@ -1491,6 +1531,7 @@ def offline_status(barangay_id, message, state="offline"):
             pass
     return {
         "camera": state,
+        "mode": mode,
         "camera_index": None,
         "barangay_id": barangay_id,
         "frames": 0,
@@ -1503,24 +1544,44 @@ def offline_status(barangay_id, message, state="offline"):
     }
 
 
+def _with_barangay_name(status, barangay_id):
+    try:
+        brgy = db.get_barangay(barangay_id)
+        if brgy:
+            status["barangay_name"] = brgy.get("name")
+    except Exception:
+        pass
+    return status
+
+
 @app.route("/api/monitor/status")
 @login_required
 def api_monitor_status():
     brgy_id = get_session_barangay_id()
     if not brgy_id:
         return jsonify(offline_status(None, "No barangay assigned", state="stopped"))
+    user = current_user() or {}
+    source = (request.args.get("source") or "").strip().lower()
+
+    # The monitoring page asks for its selected source explicitly.  Without a
+    # source, prefer an active browser session for this user, then the local
+    # server camera (keeps older clients and the kiosk mode working).
+    if source in ("", "browser") and user.get("id"):
+        remote = browser_camera_service.get_status(brgy_id, user["id"])
+        if remote is not None:
+            return jsonify(_with_barangay_name(remote, brgy_id))
+        if source == "browser":
+            return jsonify(offline_status(
+                brgy_id, "Browser camera is closed.", state="stopped", mode="browser"
+            ))
+
     cam = camera_service.get_camera(brgy_id)
     if cam is None:
         # The camera is opened manually from the monitoring page.
-        return jsonify(offline_status(brgy_id, "Camera is closed.", state="stopped"))
-    status = cam.get_status()
-    try:
-        brgy = db.get_barangay(brgy_id)
-        if brgy:
-            status["barangay_name"] = brgy.get("name")
-    except Exception:
-        pass
-    return jsonify(status)
+        return jsonify(offline_status(
+            brgy_id, "Camera is closed.", state="stopped", mode="server"
+        ))
+    return jsonify(_with_barangay_name(cam.get_status(), brgy_id))
 
 
 @app.route("/api/camera/<action>", methods=["POST"])
@@ -1556,18 +1617,109 @@ def api_camera_control(action):
     return jsonify(status)
 
 
+@app.route("/api/browser-camera/start", methods=["POST"])
+@login_required
+def api_browser_camera_start():
+    brgy_id = get_session_barangay_id()
+    user = current_user() or {}
+    if not brgy_id or not user.get("id"):
+        return jsonify({"ok": False, "error": "No barangay assigned."}), 400
+
+    payload = request.get_json(silent=True) or {}
+    label = str(payload.get("label") or "").strip()[:120]
+    try:
+        session = browser_camera_service.start_session(
+            brgy_id, user["id"], user.get("username")
+        )
+    except Exception:
+        app.logger.exception("Could not start a browser camera session")
+        return jsonify({"ok": False, "error": "Could not start the browser camera."}), 500
+
+    if session is None:
+        return jsonify({"ok": False, "error": "Could not start the browser camera."}), 500
+
+    camera_service.log_event(
+        "Browser camera opened by {0}{1}".format(
+            user.get("username") or "unknown",
+            " using {0}".format(label) if label else "",
+        ),
+        barangay_id=brgy_id,
+    )
+    status = session.get_status()
+    status["ok"] = True
+    return jsonify(status)
+
+
+@app.route("/api/browser-camera/frame", methods=["POST"])
+@login_required
+def api_browser_camera_frame():
+    brgy_id = get_session_barangay_id()
+    user = current_user() or {}
+    if not brgy_id or not user.get("id"):
+        return jsonify({"ok": False, "error": "No barangay assigned."}), 400
+
+    jpeg_bytes = request.get_data(cache=False)
+    if not jpeg_bytes:
+        return jsonify({"ok": False, "error": "Empty camera frame."}), 400
+    if len(jpeg_bytes) > config.BROWSER_CAMERA_MAX_FRAME_BYTES:
+        return jsonify({"ok": False, "error": "Camera frame is too large."}), 413
+    if not jpeg_bytes.startswith(b"\xff\xd8"):
+        return jsonify({"ok": False, "error": "Camera frame must be a JPEG image."}), 400
+
+    try:
+        result = browser_camera_service.process_frame(
+            brgy_id, user["id"], jpeg_bytes
+        )
+    except Exception:
+        app.logger.exception("Browser camera frame processing failed")
+        return jsonify({"ok": False, "error": "Could not process the camera frame."}), 500
+
+    if result is None:
+        return jsonify({
+            "ok": False,
+            "error": "Browser camera session is not open. Click Open Camera again.",
+        }), 409
+    if result.get("ok") is False:
+        return jsonify(result), 400
+    return jsonify(result)
+
+
+@app.route("/api/browser-camera/stop", methods=["POST"])
+@login_required
+def api_browser_camera_stop():
+    brgy_id = get_session_barangay_id()
+    user = current_user() or {}
+    if not brgy_id or not user.get("id"):
+        return jsonify({"ok": False, "error": "No barangay assigned."}), 400
+
+    browser_camera_service.stop_session(brgy_id, user["id"])
+    camera_service.log_event(
+        "Browser camera closed by {0}".format(user.get("username") or "unknown"),
+        barangay_id=brgy_id,
+    )
+    return jsonify({
+        "ok": True,
+        "running": False,
+        "camera": "stopped",
+        "mode": "browser",
+        "message": "Browser camera is closed.",
+    })
+
+
 @app.route("/api/events")
 @login_required
 def api_events():
     brgy_id = get_session_barangay_id()
     if not brgy_id:
         return jsonify({"events": [], "stats": {"total": 0, "safe": 0}})
-    cam = camera_service.get_camera(brgy_id)
     events = []
+    cam = camera_service.get_camera(brgy_id)
     if cam:
-        events = cam.get_events(limit=20)
+        events.extend(cam.get_events(limit=20))
+    events.extend(browser_camera_service.get_events(brgy_id, limit=20))
+    events.sort(key=lambda event: event.get("time", 0), reverse=True)
     return jsonify({
-        "events": events,
+        "events": events[:20],
         "stats": {
             "total": db.query_value("SELECT COUNT(*) FROM residents WHERE barangay_id = %s", (brgy_id,), default=0),
             "safe": db.query_value("SELECT COUNT(*) FROM residents WHERE barangay_id = %s AND status = 'SAFE'", (brgy_id,), default=0),
@@ -1707,7 +1859,7 @@ def delete_evacuation_record(record_pk):
         return redirect(_records_redirect_url())
 
     if resident_reset:
-        camera_service.reset_tracking(brgy_id)
+        reset_camera_tracking(brgy_id)
     if active_event:
         try:
             refresh_event_totals(active_event["id"], brgy_id)
@@ -1805,7 +1957,7 @@ def delete_evacuation_event(event_pk):
         return redirect(url_for("records", event=event_pk))
 
     if was_active:
-        camera_service.reset_session(brgy_id)
+        reset_camera_session(brgy_id)
 
     remaining_active = ensure_active_event(create=False, barangay_id=brgy_id)
     if remaining_active:
@@ -1942,7 +2094,7 @@ def new_event():
         flash("The new evacuation event could not be started.", "error")
         return redirect(url_for("dashboard"))
 
-    camera_service.reset_session(brgy_id)
+    reset_camera_session(brgy_id)
     flash("New evacuation event started: {name}".format(name=name), "success")
     return redirect(url_for("dashboard"))
 

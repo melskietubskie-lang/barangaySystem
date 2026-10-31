@@ -17,12 +17,35 @@
       </div>
     </div>
 
+    <div class="row" style="margin-bottom:12px">
+      <div class="field" style="margin:0">
+        <label for="camera-source">Camera mode</label>
+        <select id="camera-source">
+          <option value="browser">My laptop / USB camera</option>
+          <option value="server">Server camera (this PC)</option>
+        </select>
+      </div>
+      <div class="field" style="margin:0">
+        <label for="camera-device">Browser camera</label>
+        <select id="camera-device" disabled>
+          <option value="">Default camera</option>
+        </select>
+      </div>
+    </div>
+    <p class="muted" id="camera-help">
+      Use your own camera over the internet. The browser lists cameras by name;
+      choose the laptop camera or the USB webcam from the list.
+    </p>
+
     <div class="camera-box">
       <img id="camera-stream" data-src="{{ url_for('video_feed') }}"
-           alt="Live camera feed" style="display:none">
+           alt="Server camera feed" style="display:none">
+      <video id="browser-video" autoplay playsinline muted
+             aria-label="Browser camera preview" style="display:none"></video>
+      <canvas id="browser-overlay" aria-hidden="true" style="display:none"></canvas>
       <div class="placeholder" id="feed-placeholder" style="display:flex">
         <span class="big">&#128247;</span>
-        <p id="feed-placeholder-text">Camera is closed. Click Open Camera to start.</p>
+        <p id="feed-placeholder-text">Camera is closed. Choose a mode and click Open Camera to start.</p>
       </div>
     </div>
 
@@ -77,6 +100,10 @@
     searchUrl: "{{ url_for('api_search') }}",
     cameraStartUrl: "{{ url_for('api_camera_control', action='start') }}",
     cameraStopUrl: "{{ url_for('api_camera_control', action='stop') }}",
+    browserStartUrl: "{{ url_for('api_browser_camera_start') }}",
+    browserFrameUrl: "{{ url_for('api_browser_camera_frame') }}",
+    browserStopUrl: "{{ url_for('api_browser_camera_stop') }}",
+    frameIntervalMs: {{ browser_frame_interval_ms }},
     csrfToken: "{{ csrf_token() }}"
   };
 </script>

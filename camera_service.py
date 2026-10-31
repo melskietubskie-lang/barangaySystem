@@ -39,6 +39,7 @@ class BarangayCamera:
         self._events = deque(maxlen=60)
         self._status = {
             "camera": "starting",
+            "mode": "server",
             "camera_index": camera_index,
             "barangay_id": barangay_id,
             "frames": 0,

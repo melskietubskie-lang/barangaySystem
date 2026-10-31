@@ -7,10 +7,16 @@ official needs during an evacuation drill - a live camera view, the list of
 people who are still missing, the check-in log and a printable report - is in
 one place.
 
-* **Camera / detection** &nbsp;&nbsp;OpenCV YuNet (ONNX, CPU)
+It supports two camera modes:
+
+* **Local kiosk mode** - the server PC opens its own camera with OpenCV.
+* **Online browser mode** - each signed-in user captures frames with the
+  camera on their own laptop or USB webcam, and the server performs recognition.
+
+* **Camera / detection** &nbsp;&nbsp;OpenCV YuNet (ONNX, CPU) + browser `getUserMedia`
 * **Face recognition** &nbsp;&nbsp;OpenCV SFace (128-d face vectors, ONNX)
 * **Database** &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;MySQL / MariaDB in XAMPP (`barangay_evacuation`)
-* **Web interface** &nbsp;&nbsp;Flask 3 + Waitress (server rendered HTML + a live MJPEG stream)
+* **Web interface** &nbsp;&nbsp;Flask 3 + Waitress (server rendered HTML + live camera)
 * **Multi-barangay** &nbsp;&nbsp;&nbsp;separate barangay accounts and tenant-isolated residents/data
 * **Superadmin** &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;web management of barangays and administrator accounts
 
@@ -26,11 +32,12 @@ one place.
 |---|---|
 | XAMPP | with **MySQL / MariaDB** running (`mysql.exe` in `C:\xampp\mysql\bin`) |
 | Python | 3.10 (the included `.venv` is already prepared) |
-| Webcam | any USB / built-in camera (index 0 by default) |
+| Webcam | a server camera for local mode, or each user's own laptop/USB camera for online mode |
 | Browser | Chrome, Edge or Firefox (camera capture uses `getUserMedia`) |
 | Face models | two ONNX files (~37 MB) in `models/`, downloaded once (`python download_models.py`) |
 
-An internet connection is only needed once, to download the face models.
+An internet connection is only needed once to download the face models for a
+local installation. Online use additionally needs HTTPS hosting (section 2.8).
 
 ---
 
@@ -170,8 +177,9 @@ administrator rights are required.
 If XAMPP is installed somewhere other than `C:\xampp`, set `MYSQL_HOME` before
 starting the app (for example `set MYSQL_HOME=D:\xampp\mysql`).
 
-The application must run inside the signed-in Windows user session because it
-needs access to the local camera.
+The local kiosk mode must run inside the signed-in Windows user session because
+it needs access to the server camera. Online browser mode only needs the server
+process; each user's camera stays on that user's own device.
 
 ### 2.7 Deployment security
 
@@ -226,6 +234,38 @@ needs access to the local camera.
   .venv\Scripts\python.exe -m pip install -r requirements.txt
   ```
 
+### 2.8 Online use over the internet
+
+The online mode lets an authorized user open the site from their own laptop and
+use **their own camera**. The browser captures frames and posts them to the
+application, where the existing face engine performs recognition. The user's
+camera is never opened by the server.
+
+**Do not port-forward the local `127.0.0.1:5001` server as-is.** For public use:
+
+1. Put the application behind a reverse proxy or tunnel that provides HTTPS,
+   for example Caddy, Nginx, or Cloudflare Tunnel during testing.
+2. Keep the Flask/Waitress process bound to `127.0.0.1` when the proxy runs on
+   the same machine.
+3. Set `SESSION_COOKIE_SECURE=1` and `TRUST_PROXY=1` in `.env` after HTTPS is
+   working. `TRUST_PROXY=1` lets Flask honour the proxy's `X-Forwarded-Proto`
+   and `X-Forwarded-For` headers; do not enable it without a trusted proxy.
+4. Use a real domain name and a valid TLS certificate. Browsers only allow
+   camera access on HTTPS (or `localhost` during local testing).
+5. Keep MySQL and phpMyAdmin private. Only the HTTPS site should be exposed.
+6. Use a hosted server or VPS for permanent online use. A home/office PC is a
+   fragile public server because of power, internet and update reliability.
+
+Browser camera selection uses device names (for example *Integrated Camera* or
+*USB Video Device*), not OpenCV's numeric index. The numeric **Camera index**
+setting applies only to the server-side kiosk mode. On the monitoring page,
+choose **My laptop / USB camera** and pick the camera from the browser list.
+
+Concurrent browser camera users share the server's CPU. Start with one camera
+operator per barangay and increase `WAITRESS_THREADS` only after measuring the
+load. Face frames are sensitive personal data, so use HTTPS, keep logs and
+backups private, and obtain the residents' consent where required.
+
 ---
 
 ## 3. How the system is used
@@ -250,12 +290,19 @@ needs access to the local camera.
 
 ### 3.2 Live monitoring
 
-The camera starts **closed**. Click **Open Camera** on the monitoring page
-when you are ready to monitor; **Close Camera** stops the recognition thread
-and releases the webcam. The feed is MJPEG. Green box = known resident, red
-box = unknown face. As soon as a registered resident is recognised in several
-frames in a row (within a short window, see *Consecutive frames* in the
-Settings page) the system
+The camera starts **closed**. On the monitoring page choose a camera mode:
+
+* **My laptop / USB camera** - for online users. Allow the browser to use the
+  camera, pick the device from the list, then click **Open Camera**. The
+  browser sends JPEG frames to the server; the server recognises faces and
+  returns the boxes and check-in results.
+* **Server camera (this PC)** - the original local kiosk mode. It opens the
+  camera attached to the server PC and shows the MJPEG stream.
+
+**Close Camera** stops the selected mode and releases the camera. Green box =
+known resident, red box = unknown face. As soon as a registered resident is
+recognised in several frames in a row (within a short window, see *Consecutive
+frames* in the Settings page) the system
 
 * writes a row into `evacuation_records` (`method = FACE`),
 * sets `residents.status = 'SAFE'` and `last_seen_at`,
@@ -333,7 +380,7 @@ same installation. At least one active superadmin is always kept.
 | Setting | Default | Meaning |
 |---|---|---|
 | Barangay name / evacuation center | *Barangay Monitoring System* / *Barangay Evacuation Center* | shown in the header and on the reports |
-| Camera index | `0` | `0` = the normal webcam, `1` = the second one. Takes effect the next time the camera is opened |
+| Camera index | `0` | server kiosk mode only: `0` = the normal webcam, `1` = the second one. Online browser users select their camera by name instead |
 | Mirror camera image | on | selfie view - the picture is flipped horizontally |
 | Face distance | `0.45` | cosine distance between SFace vectors. Lower = stricter, higher = more tolerant. Typical range 0.35 - 0.55 |
 | Consecutive frames | `3` | how many frames in a row must match before a resident is marked safe (at least 0.5 s) |
@@ -349,7 +396,7 @@ an account password, using **Barangays & Accounts -> Edit Account**.
 ## 5. How the recognition works
 
 ```
-camera frame (640x480, JPEG streamed at the camera's own frame rate)
+camera frame (local OpenCV stream, or a browser JPEG frame about every 0.7 s)
       |
       |-- OpenCV YuNet detector          ~50-100 ms on a CPU, every frame
       |
@@ -377,11 +424,17 @@ camera frame (640x480, JPEG streamed at the camera's own frame rate)
 
 ## 6. Troubleshooting
 
-**"No camera found"** - the camera index is wrong, or another program (Zoom,
-Teams, the old v1 project) is holding the device. Open
+**"No camera found" in server mode** - the camera index is wrong, or another
+program (Zoom, Teams, the old v1 project) is holding the device. Open
 `http://127.0.0.1:5001/settings` and try `0` or `1`, then close and reopen the
 camera. Close the other program and restart the application if the message
-stays.
+stays. In online mode, choose **My laptop / USB camera** and select the device
+in the browser list instead.
+
+**The browser camera will not open** - camera access requires HTTPS on a public
+site, or `localhost` during testing. Allow camera permission for the site,
+close other programs that are using the webcam, and reload the page. If the
+camera list is empty, click **Open Camera** once to grant permission.
 
 **"No face could be detected in that photo"** - the face was too small, too
 dark or covered. Take the photo closer to the camera with light in front of
@@ -412,7 +465,9 @@ two ONNX files live in `models/` and are not bundled with the project:
 project computer vision 2/
 |-- app.py               Flask application (all routes)
 |-- serve.py             production entry point (Waitress + rotating logs)
-|-- camera_service.py    background thread: camera -> detection -> match -> log
+|-- camera_service.py    background thread: server camera -> detection -> match -> log
+|-- browser_camera_service.py
+|                        online session: browser JPEG frames -> detection -> log
 |-- face_engine.py       YuNet detection, SFace encoding, resident registry
 |-- db.py                MySQL connection pool + helpers
 |-- config.py            all settings (DB, camera, thresholds, .env loader)
@@ -450,13 +505,17 @@ project computer vision 2/
 ## 8. Notes
 
 * The face vectors are biometric data of real people - keep the database and
-  the `uploads` folder on the barangay computer only, and delete the photos of
-  residents who moved away (Residents -> *Delete*).
+  the `uploads` folder private, and delete the photos of residents who moved
+  away (Residents -> *Delete*). In online mode, camera frames travel to the
+  server for recognition, so use HTTPS, restrict access to authorized accounts,
+  and document the residents' consent and data-retention rules.
 * The recognition runs on the CPU with OpenCV's small ONNX models. Detection
   takes tens of milliseconds and a descriptor is computed in a few
-  milliseconds, so the live view runs at 15-30 fps depending on the camera.
-  On a very slow PC, lower `DETECT_MAX_WIDTH` (e.g. `480`) in `config.py` to
-  make detection roughly twice as fast.
+  milliseconds, so the local view runs at 15-30 fps depending on the camera.
+  Browser mode uploads about one frame every 0.7 s by default; change
+  `BROWSER_CAMERA_CAPTURE_MS` if the server has spare CPU. On a very slow PC,
+  lower `DETECT_MAX_WIDTH` (e.g. `480`) in `config.py` to make detection
+  roughly twice as fast.
 * The MJPEG stream sends each processed frame exactly once. The old build
   re-sent the same frame in a tight loop, which flooded the browser and
   starved the camera thread.

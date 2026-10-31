@@ -292,6 +292,14 @@ td.actions { text-align: right; white-space: nowrap; }
   justify-content: center;
 }
 .camera-box video, .camera-box img { width: 100%; height: 100%; object-fit: contain; }
+.camera-box canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
 .camera-box .placeholder { color: var(--muted); text-align: center; padding: 30px; }
 .camera-box .placeholder .big { font-size: 44px; display: block; margin-bottom: 10px; }
 

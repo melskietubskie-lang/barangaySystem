@@ -84,6 +84,11 @@ APP_HOST = os.environ.get("HOST", "127.0.0.1")
 APP_PORT = int(os.environ.get("PORT", "5001"))
 APP_DEBUG = os.environ.get("FLASK_DEBUG", "0") == "1"
 
+# Set TRUST_PROXY=1 only when a reverse proxy (Caddy/Nginx/Cloudflare) is in
+# front and passes X-Forwarded-Proto/Host.  This keeps Flask-generated URLs on
+# HTTPS instead of falling back to HTTP.
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+
 # Keep this false on plain HTTP/localhost. Set it to 1 only when the app is
 # served through HTTPS (for example, behind a reverse proxy).
 SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "0") == "1"
@@ -132,6 +137,18 @@ try:
 except Exception:
     CAMERA_BARANGAY_MAP = {}
 CAMERA_DEFAULT_INDEX = int(os.environ.get("CAMERA_DEFAULT_INDEX", "0"))
+
+# Online users capture frames with their own browser camera.  The browser
+# picker uses device IDs/names, not OpenCV's numeric indices.
+BROWSER_CAMERA_MAX_FRAME_BYTES = int(
+    os.environ.get("BROWSER_CAMERA_MAX_FRAME_BYTES", str(2 * 1024 * 1024))
+)
+BROWSER_CAMERA_IDLE_SECONDS = int(
+    os.environ.get("BROWSER_CAMERA_IDLE_SECONDS", "300")
+)
+BROWSER_CAMERA_CAPTURE_MS = int(
+    os.environ.get("BROWSER_CAMERA_CAPTURE_MS", "700")
+)
 
 
 # ----------------------------------------------------------------------------

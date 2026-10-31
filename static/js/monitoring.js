@@ -1,6 +1,6 @@
 /* ------------------------------------------------------------------
-   Live monitoring page: camera status, detection feed and the manual
-   check-in search.
+   Live monitoring page: local server camera, online browser camera,
+   camera status, detection feed and the manual check-in search.
 ------------------------------------------------------------------ */
 
 (function () {
@@ -11,9 +11,14 @@
   const feed = document.getElementById('detection-feed');
   const warning = document.getElementById('camera-warning');
   const cameraStream = document.getElementById('camera-stream');
+  const browserVideo = document.getElementById('browser-video');
+  const browserOverlay = document.getElementById('browser-overlay');
   const feedPlaceholder = document.getElementById('feed-placeholder');
   const feedPlaceholderText = document.getElementById('feed-placeholder-text');
   const cameraToggle = document.getElementById('camera-toggle');
+  const cameraSource = document.getElementById('camera-source');
+  const cameraDevice = document.getElementById('camera-device');
+  const cameraHelp = document.getElementById('camera-help');
   const searchInput = document.getElementById('manual-search');
   const results = document.getElementById('manual-results');
 
@@ -23,9 +28,32 @@
   let cameraActionPending = false;
   let streamActive = false;
 
+  let browserActive = false;
+  let mediaStream = null;
+  let captureTimer = null;
+  let frameInFlight = false;
+  let browserWarning = '';
+  const captureCanvas = document.createElement('canvas');
+
   // ------------------------------------------------------- camera UI
-  function showStream() {
-    if (!cameraStream || streamActive) return;
+  function cameraMode() {
+    return cameraSource ? cameraSource.value : 'browser';
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    return fetch(url, Object.assign({}, options, { signal: controller.signal }))
+      .finally(function () { clearTimeout(timer); });
+  }
+
+  function setPlaceholder(message) {
+    if (feedPlaceholder) feedPlaceholder.style.display = 'flex';
+    if (feedPlaceholderText && message) feedPlaceholderText.textContent = message;
+  }
+
+  function showServerStream() {
+    if (!cameraStream || streamActive || cameraMode() !== 'server') return;
     const base = cameraStream.dataset.src;
     if (!base) return;
     streamActive = true;
@@ -34,49 +62,119 @@
     if (feedPlaceholder) feedPlaceholder.style.display = 'none';
   }
 
-  function hideStream(message) {
+  function hideServerStream(message) {
     streamActive = false;
     if (cameraStream) {
       cameraStream.removeAttribute('src');
       cameraStream.style.display = 'none';
     }
-    if (feedPlaceholder) feedPlaceholder.style.display = 'flex';
-    if (feedPlaceholderText && message) feedPlaceholderText.textContent = message;
+    if (cameraMode() === 'server') setPlaceholder(message);
+  }
+
+  function showBrowserVideo() {
+    if (browserVideo) browserVideo.style.display = 'block';
+    if (browserOverlay) browserOverlay.style.display = 'block';
+    if (feedPlaceholder) feedPlaceholder.style.display = 'none';
+  }
+
+  function hideBrowserVideo(message) {
+    if (browserVideo) browserVideo.style.display = 'none';
+    if (browserOverlay) browserOverlay.style.display = 'none';
+    clearOverlay();
+    if (cameraMode() === 'browser') setPlaceholder(message);
+  }
+
+  function showWarning(message) {
+    if (!warning) return;
+    warning.style.display = message ? 'block' : 'none';
+    warning.textContent = message || '';
   }
 
   function updateCameraUi(status) {
     cameraStatus = status || {};
-    const running = cameraStatus.running === true;
-    const state = cameraStatus.camera || 'offline';
-    const online = state === 'online';
+    const mode = cameraMode();
+    const serverRunning = cameraStatus.running === true && mode === 'server';
+    const active = mode === 'browser' ? browserActive : serverRunning;
 
     if (cameraToggle) {
       cameraToggle.disabled = cameraActionPending;
       if (!cameraActionPending) {
-        cameraToggle.textContent = running ? 'Close Camera' : 'Open Camera';
-        cameraToggle.className = 'btn small ' + (running ? 'danger' : 'primary');
+        cameraToggle.textContent = active ? 'Close Camera' : 'Open Camera';
+        cameraToggle.className = 'btn small ' + (active ? 'danger' : 'primary');
       }
     }
 
-    if (online) {
-      showStream();
-      if (warning) warning.style.display = 'none';
-    } else if (running) {
-      hideStream(cameraStatus.message || 'Waiting for the camera...');
-      if (warning) {
-        const busy = state === 'starting' || state === 'stopping';
-        warning.style.display = busy ? 'none' : 'block';
-        warning.textContent = (cameraStatus.message || 'Camera unavailable') +
-          ' — the system keeps working, use the manual check-in below.';
+    if (cameraDevice) {
+      cameraDevice.disabled = mode !== 'browser' || cameraActionPending;
+    }
+
+    if (cameraHelp) {
+      cameraHelp.textContent = mode === 'browser'
+        ? 'Use your own camera over the internet. The browser lists cameras by name; choose the laptop camera or the USB webcam from the list.'
+        : 'Use the camera attached to the server PC. This is the original local kiosk mode.';
+    }
+
+    if (mode === 'browser') {
+      hideServerStream();
+      if (browserActive) {
+        showBrowserVideo();
+        showWarning(browserWarning);
+      } else {
+        hideBrowserVideo('Browser camera is closed. Click Open Camera to start.');
+        showWarning(browserWarning);
       }
+      return;
+    }
+
+    hideBrowserVideo();
+    showWarning('');
+    if (cameraStatus.camera === 'online' && serverRunning) {
+      showServerStream();
+    } else if (serverRunning) {
+      hideServerStream(cameraStatus.message || 'Waiting for the camera...');
+      showWarning(
+        (cameraStatus.message || 'Camera unavailable') +
+        ' - the system keeps working, use the manual check-in below.'
+      );
     } else {
-      hideStream('Camera is closed. Click Open Camera to start.');
-      if (warning) warning.style.display = 'none';
+      hideServerStream('Camera is closed. Click Open Camera to start.');
     }
   }
 
-  async function toggleCamera() {
-    if (!cameraToggle || cameraActionPending) return;
+  function updateStats(status) {
+    const set = function (id, value) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = value ?? 0;
+    };
+    set('stat-faces', status.faces ?? 0);
+    set('stat-known', status.known_faces ?? 0);
+    set('stat-registry', status.registry_size ?? 0);
+    set('stat-fps', status.fps ?? 0);
+    const fps = document.getElementById('stat-fps');
+    if (fps) fps.title = (status.frames ?? 0) + ' frames processed';
+  }
+
+  function updateTopStatus(status) {
+    if (!camDot || !camState) return;
+    const mode = cameraMode();
+    const online = mode === 'browser' ? browserActive : status.camera === 'online';
+    const busy = status.camera === 'starting' || status.camera === 'stopping';
+    camDot.style.background = online
+      ? 'var(--success)'
+      : (busy ? 'var(--warning, #f59e0b)' : 'var(--danger)');
+
+    if (mode === 'browser') {
+      camState.textContent = browserActive
+        ? (status.message || 'browser camera live')
+        : 'browser camera closed';
+    } else {
+      camState.textContent = status.message || status.camera || 'camera closed';
+    }
+  }
+
+  // --------------------------------------------------- local server cam
+  async function toggleServerCamera() {
+    if (cameraActionPending) return;
     const stopping = cameraStatus.running === true;
     const url = stopping ? config.cameraStopUrl : config.cameraStartUrl;
     if (!url) return;
@@ -111,26 +209,320 @@
     }
   }
 
+  // ------------------------------------------------------ browser cam
+  async function refreshDeviceList(preferredId) {
+    if (!cameraDevice || !navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cameras = devices.filter(function (device) {
+        return device.kind === 'videoinput';
+      });
+
+      cameraDevice.innerHTML = '';
+      cameraDevice.appendChild(new Option('Default camera', ''));
+      cameras.forEach(function (device, index) {
+        const label = device.label
+          ? 'Camera ' + index + ' - ' + device.label
+          : 'Camera ' + index;
+        cameraDevice.appendChild(new Option(label, device.deviceId));
+      });
+
+      if (preferredId && cameras.some(function (device) {
+        return device.deviceId === preferredId;
+      })) {
+        cameraDevice.value = preferredId;
+      }
+    } catch (err) { /* device labels need permission */ }
+  }
+
+  async function startBrowserCamera() {
+    if (cameraActionPending) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('This browser cannot access a camera. Use HTTPS and a modern browser.');
+    }
+    if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      throw new Error('Camera access requires HTTPS. Open the site through the secure online address.');
+    }
+
+    cameraActionPending = true;
+    cameraToggle.disabled = true;
+    cameraToggle.textContent = 'Opening...';
+    browserWarning = '';
+
+    const selectedId = cameraDevice ? cameraDevice.value : '';
+    const videoConstraints = {
+      width: { ideal: 640 },
+      height: { ideal: 480 },
+      frameRate: { ideal: 15, max: 30 }
+    };
+    if (selectedId) {
+      videoConstraints.deviceId = { exact: selectedId };
+    } else {
+      videoConstraints.facingMode = 'user';
+    }
+
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false
+      });
+
+      if (!browserVideo) throw new Error('Camera preview is missing from the page.');
+      browserVideo.srcObject = mediaStream;
+      await browserVideo.play();
+
+      const track = mediaStream.getVideoTracks()[0];
+      const settings = track && track.getSettings ? track.getSettings() : {};
+      const label = (track && track.label) || 'Browser camera';
+
+      const response = await fetch(config.browserStartUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': config.csrfToken || ''
+        },
+        body: JSON.stringify({ label: label })
+      });
+      const result = await response.json().catch(function () { return {}; });
+      if (!response.ok || result.ok === false) {
+        throw new Error(result.error || 'Could not register the browser camera.');
+      }
+
+      browserActive = true;
+      cameraStatus = result;
+      await refreshDeviceList(settings.deviceId || selectedId);
+      updateStats(cameraStatus);
+      updateTopStatus(cameraStatus);
+      updateCameraUi(cameraStatus);
+      startCaptureLoop();
+    } catch (err) {
+      browserActive = false;
+      stopCaptureLoop();
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(function (track) { track.stop(); });
+        mediaStream = null;
+      }
+      if (browserVideo) browserVideo.srcObject = null;
+      browserWarning = err.message || 'Could not open the browser camera.';
+      showWarning(browserWarning);
+      throw err;
+    } finally {
+      cameraActionPending = false;
+      if (cameraToggle) cameraToggle.disabled = false;
+      updateCameraUi(cameraStatus);
+    }
+  }
+
+  function startCaptureLoop() {
+    stopCaptureLoop();
+    const interval = Math.max(250, Number(config.frameIntervalMs) || 700);
+    captureTimer = setInterval(captureAndSend, interval);
+    setTimeout(captureAndSend, 250);
+  }
+
+  function stopCaptureLoop() {
+    if (captureTimer) {
+      clearInterval(captureTimer);
+      captureTimer = null;
+    }
+  }
+
+  async function captureAndSend() {
+    if (!browserActive || frameInFlight || !browserVideo) return;
+    if (browserVideo.readyState < 2 || !browserVideo.videoWidth || !browserVideo.videoHeight) return;
+    if (!config.browserFrameUrl) return;
+
+    frameInFlight = true;
+    try {
+      const width = browserVideo.videoWidth;
+      const height = browserVideo.videoHeight;
+      captureCanvas.width = width;
+      captureCanvas.height = height;
+      const context = captureCanvas.getContext('2d', { alpha: false });
+      context.drawImage(browserVideo, 0, 0, width, height);
+
+      const blob = await new Promise(function (resolve) {
+        captureCanvas.toBlob(resolve, 'image/jpeg', 0.82);
+      });
+      if (!blob) return;
+
+      const response = await fetchWithTimeout(config.browserFrameUrl, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'image/jpeg',
+          'X-CSRF-Token': config.csrfToken || ''
+        },
+        body: blob
+      }, 15000);
+      const result = await response.json().catch(function () { return {}; });
+
+      if (response.status === 409) {
+        await stopBrowserCamera(true);
+        browserWarning = result.error || 'The browser camera session expired. Click Open Camera again.';
+        showWarning(browserWarning);
+        refreshStatus();
+        return;
+      }
+      if (!response.ok || result.ok === false) {
+        throw new Error(result.error || 'Camera frame was not accepted.');
+      }
+
+      browserWarning = '';
+      showWarning('');
+      cameraStatus = result.status || cameraStatus;
+      updateStats(cameraStatus);
+      updateTopStatus(cameraStatus);
+      drawBoxes(result.boxes || []);
+      announceRecorded(result.boxes || []);
+      updateCameraUi(cameraStatus);
+    } catch (err) {
+      browserWarning = err.message || 'Camera upload failed. Retrying...';
+      showWarning(browserWarning);
+    } finally {
+      frameInFlight = false;
+    }
+  }
+
+  async function stopBrowserCamera(skipServer) {
+    const wasActive = browserActive;
+    browserActive = false;
+    stopCaptureLoop();
+    clearOverlay();
+
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(function (track) { track.stop(); });
+      mediaStream = null;
+    }
+    if (browserVideo) browserVideo.srcObject = null;
+    browserWarning = '';
+
+    if (wasActive && !skipServer && config.browserStopUrl) {
+      try {
+        await fetch(config.browserStopUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': config.csrfToken || ''
+          },
+          body: '{}',
+          keepalive: true
+        });
+      } catch (err) { /* the session will expire on the server */ }
+    }
+
+    cameraStatus = {
+      camera: 'stopped',
+      mode: 'browser',
+      running: false,
+      message: 'Browser camera is closed.'
+    };
+    updateTopStatus(cameraStatus);
+    updateCameraUi(cameraStatus);
+    refreshStatus();
+  }
+
+  function drawBoxes(boxes) {
+    if (!browserOverlay || !browserVideo) return;
+    const width = browserVideo.videoWidth || browserOverlay.width;
+    const height = browserVideo.videoHeight || browserOverlay.height;
+    if (browserOverlay.width !== width) browserOverlay.width = width;
+    if (browserOverlay.height !== height) browserOverlay.height = height;
+
+    const context = browserOverlay.getContext('2d');
+    context.clearRect(0, 0, width, height);
+    if (!boxes.length) return;
+
+    context.lineWidth = Math.max(2, Math.round(width / 320));
+    context.font = Math.max(14, Math.round(width / 45)) + 'px sans-serif';
+    context.textBaseline = 'top';
+
+    boxes.forEach(function (box) {
+      const color = box.known ? '#22c55e' : '#ef4444';
+      context.strokeStyle = color;
+      context.strokeRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+
+      const label = box.recorded
+        ? (box.label || 'SAFE') + ' - RECORDED'
+        : (box.label || (box.known ? 'MATCH' : 'UNKNOWN'));
+      const padding = 6;
+      const textWidth = context.measureText(label).width;
+      const textHeight = parseInt(context.font, 10) + padding;
+      const labelTop = Math.max(0, box.top - textHeight);
+
+      context.fillStyle = color;
+      context.fillRect(box.left, labelTop, textWidth + padding * 2, textHeight);
+      context.fillStyle = '#ffffff';
+      context.fillText(label, box.left + padding, labelTop + padding / 2);
+    });
+  }
+
+  function clearOverlay() {
+    if (!browserOverlay) return;
+    const context = browserOverlay.getContext('2d');
+    context.clearRect(0, 0, browserOverlay.width, browserOverlay.height);
+  }
+
+  function announceRecorded(boxes) {
+    const recorded = boxes.filter(function (box) { return box.recorded; });
+    if (!recorded.length) return;
+    const latest = recorded[recorded.length - 1];
+    announce({ fullname: latest.fullname });
+  }
+
+  async function toggleCamera() {
+    if (cameraActionPending) return;
+    if (cameraMode() === 'browser') {
+      try {
+        if (browserActive) {
+          await stopBrowserCamera(false);
+        } else {
+          await startBrowserCamera();
+        }
+      } catch (err) {
+        announce({}, '✗ ' + (err.message || 'Camera request failed'), true);
+      }
+      return;
+    }
+    await toggleServerCamera();
+  }
+
+  async function onSourceChange() {
+    if (cameraActionPending) return;
+    if (cameraMode() === 'server') {
+      if (browserActive) await stopBrowserCamera(false);
+      hideBrowserVideo();
+    } else {
+      hideServerStream();
+    }
+    updateCameraUi(cameraStatus);
+    refreshStatus();
+  }
+
+  async function onDeviceChange() {
+    if (cameraMode() !== 'browser' || !browserActive || cameraActionPending) return;
+    try {
+      await stopBrowserCamera(false);
+      await startBrowserCamera();
+    } catch (err) {
+      announce({}, '✗ ' + (err.message || 'Could not switch camera'), true);
+    }
+  }
+
   // ---------------------------------------------------------- status
   async function refreshStatus() {
     try {
-      const response = await fetch(config.statusUrl, { cache: 'no-store' });
+      const separator = config.statusUrl.indexOf('?') === -1 ? '?' : '&';
+      const url = config.statusUrl + separator + 'source=' + encodeURIComponent(cameraMode());
+      const response = await fetch(url, { cache: 'no-store' });
       const status = await response.json();
 
-      document.getElementById('stat-faces').textContent = status.faces ?? 0;
-      document.getElementById('stat-known').textContent = status.known_faces ?? 0;
-      document.getElementById('stat-registry').textContent = status.registry_size ?? 0;
-      document.getElementById('stat-fps').textContent = status.fps ?? 0;
-      document.getElementById('stat-fps').title = (status.frames ?? 0) + ' frames processed';
-
-      const online = status.camera === 'online';
-      camDot.style.background = online ? 'var(--success)' : (status.running ? 'var(--warning, #f59e0b)' : 'var(--danger)');
-      camState.textContent = status.message || status.camera || 'camera closed';
-
+      updateStats(status);
+      updateTopStatus(status);
       updateCameraUi(status);
     } catch (err) {
-      camDot.style.background = 'var(--danger)';
-      camState.textContent = 'server unreachable';
+      if (camDot) camDot.style.background = 'var(--danger)';
+      if (camState) camState.textContent = 'server unreachable';
     }
   }
 
@@ -326,7 +718,36 @@
   if (cameraToggle) {
     cameraToggle.addEventListener('click', toggleCamera);
   }
+  if (cameraSource) {
+    cameraSource.addEventListener('change', onSourceChange);
+  }
+  if (cameraDevice) {
+    cameraDevice.addEventListener('change', onDeviceChange);
+  }
 
+  window.addEventListener('pagehide', function () {
+    stopCaptureLoop();
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(function (track) { track.stop(); });
+      mediaStream = null;
+    }
+    if (browserActive && config.browserStopUrl) {
+      try {
+        fetch(config.browserStopUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': config.csrfToken || ''
+          },
+          body: '{}',
+          keepalive: true
+        });
+      } catch (err) { /* session will expire */ }
+    }
+  });
+
+  updateCameraUi(cameraStatus);
+  refreshDeviceList();
   refreshStatus();
   refreshEvents();
   setInterval(refreshStatus, 2000);
